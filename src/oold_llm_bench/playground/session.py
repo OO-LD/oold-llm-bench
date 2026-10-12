@@ -89,7 +89,15 @@ class Options:
     """What a person chose, in the vocabulary the condition already has."""
 
     orchestration: str = "segmented"
-    arm: str = "schema-dump-catalog-flat-enforced"
+    arm: str = "schema-dump-catalog-flat-enforced-strict"
+    """The strict form by default.
+
+    Without it the decode constraint is a hint: the schema is sent, no grammar
+    is applied, and an arm that pinned a slot to an enum gets an answer
+    outside it. 589 recorded cells answered outside an enum their arm had
+    pinned, and one recipe filled an array-valued `recipeIngredient` with
+    seventeen ids where the enum offered four. A view built to show what
+    enforcement does should enforce."""
     model: str = "claude-haiku-4-5"
     shortlist_k: int = 3
     catalogue_set: tuple[str, ...] = (ALL_CLASSES,)

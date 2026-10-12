@@ -2417,6 +2417,47 @@ def render_entry(
     return "\n".join(lines)
 
 
+def reached_by(
+    classes: list[SchemaClass],
+    offered: Collection[str] | None = None,
+    parents: Mapping[str, tuple[SchemaClass, ...]] | None = None,
+) -> dict[str, tuple[tuple[str, str], ...]]:
+    """Which offered properties can point at each class, holder and property.
+
+    The catalogue says what a class points at and never what points at it, so
+    a step choosing a class cannot see that one of its candidates can be
+    attached to the rest of the document and another cannot. Measured on one
+    recipe page: 17 ingredients typed `Product`, which nothing in that
+    catalogue reaches, and all 17 came out as isolated nodes.
+
+    Keyed by the class reached, so an entry can say it under the class the
+    step is choosing. Both the holder and the property, because knowing a
+    class is reachable is not the same as knowing by what: a step reading
+    `Recipe.supply` learns which entity would hold it.
+    """
+    names = set(offered) if offered is not None else {cls.name for cls in classes}
+    found: dict[str, list[tuple[str, str]]] = {}
+    for cls in classes:
+        if cls.name not in names:
+            continue
+        # The properties the schema offers this class and no others. Walking
+        # every inherited link instead says a Recipe reaches a Product through
+        # `material`, which CreativeWork declares and no branch carries, so a
+        # step told that would be told of a relation it cannot state.
+        holds: list[tuple[str, tuple[str, ...]]] = [
+            (link.name, link.ranges) for link in offerable_links(cls, names, parents)[0]
+        ]
+        holds += [(item.name, item.ranges) for item in cls.own_nested]
+        taken = {name for name, _ in holds}
+        for parent in (parents or {}).get(cls.name, ())[:1]:
+            holds += [(item.name, item.ranges) for item in parent.own_nested if item.name not in taken]
+        for prop, ranges in holds:
+            for target in ranges:
+                if target in names:
+                    found.setdefault(target, []).append((cls.name, prop))
+    return {target: tuple(dict.fromkeys(pairs)) for target, pairs in found.items()}
+
+
 def render_class(
     cls: SchemaClass,
     variant: Variant,
@@ -2424,6 +2465,7 @@ def render_class(
     with_links: bool = False,
     offered: Collection[str] | None = None,
     parents: Mapping[str, tuple[SchemaClass, ...]] | None = None,
+    reached_by: Mapping[str, tuple[tuple[str, str], ...]] | None = None,
 ) -> str:
     """One catalogue entry, as the prompt can show it.
 
@@ -2462,6 +2504,14 @@ def render_class(
         for link in links:
             targets = ", ".join(class_identifier(name, variant) for name in link.ranges)
             lines.append(f"  {property_identifier(link.name, variant)} (link: {targets})")
+        incoming = (reached_by or {}).get(cls.name) or ()
+        if incoming:
+            shown = ", ".join(
+                f"{class_identifier(holder, variant)}.{property_identifier(prop, variant)}"
+                for holder, prop in incoming[:6]
+            )
+            more = f" and {len(incoming) - 6} more" if len(incoming) > 6 else ""
+            lines.append(f"  reached by: {shown}{more}")
     return "\n".join(lines)
 
 
@@ -3160,9 +3210,18 @@ def _task_from(
         # The same links the branch carries, so the entry describes the class
         # the schema actually offers rather than the one it declares.
         ancestors = parents_of(classes)
+        # Which offered properties can point at each class, so a step choosing
+        # between two defensible classes can see which of them the rest of the
+        # document could be attached to.
+        incoming = reached_by(classes, catalogue, ancestors) if linked else None
         described = {
             identifier: render_class(
-                by_identifier[identifier], variant, with_links=linked, offered=catalogue, parents=ancestors
+                by_identifier[identifier],
+                variant,
+                with_links=linked,
+                offered=catalogue,
+                parents=ancestors,
+                reached_by=incoming,
             )
             for identifier in catalogue
             if identifier in by_identifier

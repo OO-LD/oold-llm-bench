@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--schemas", default=None, help=f"the generated schema.org module; defaults to ${SCHEMAS_ENV}")
     parser.add_argument("--port", type=int, default=5011)
     parser.add_argument("--orchestration", choices=list(ORCHESTRATIONS), default="segmented")
-    parser.add_argument("--arm", default="schema-dump-catalog-flat-enforced")
+    parser.add_argument("--arm", default="schema-dump-catalog-flat-enforced-strict")
     parser.add_argument("--model", default="claude-haiku-4-5")
     parser.add_argument("--catalogue-size", type=int, default=25)
     parser.add_argument("--env", type=Path, default=None, help="a dotenv file, default one in the working directory")

@@ -2690,3 +2690,68 @@ class TestTheCatalogueEntryDescribesTheSchema:
         entry = render_class(recipe, Variant.NATIVE, with_links=True)
         assert "recipeIngredient (link:" in entry
         assert "supply" not in entry
+
+
+class TestWhichClassesReachAClass:
+    """The catalogue says what a class points at and never what points at it.
+
+    A step choosing between two defensible classes cannot otherwise see that
+    one of them can be attached to the rest of the document and the other
+    cannot. On one recipe page 17 ingredients were typed `Product`, which no
+    property of a `Recipe` can hold, and every one came out isolated.
+    """
+
+    def _collection(self):
+        from oold_llm_bench.playground.corpora import schemas_directory
+
+        classes = load_classes(schemas_directory())
+        return classes, {c.name: c for c in classes}
+
+    def test_a_class_a_property_can_hold_names_the_property(self):
+        from oold_llm_bench.corpus.schemaorg import parents_of, reached_by
+
+        classes, _ = self._collection()
+        names = [c.name for c in classes]
+        assert ("Recipe", "supply") in reached_by(classes, names, parents_of(classes))["HowToSupply"]
+
+    def test_a_relation_the_schema_never_offers_is_not_counted(self):
+        """`material` is CreativeWork's, and a Recipe branch never carries it,
+        so a step told a Recipe reaches a Product that way is told of a
+        relation it cannot state."""
+        from oold_llm_bench.corpus.schemaorg import parents_of, reached_by
+
+        classes, _ = self._collection()
+        names = [c.name for c in classes]
+        assert ("Recipe", "material") not in reached_by(classes, names, parents_of(classes))["Product"]
+
+    def test_a_class_outside_the_catalogue_reaches_nothing_in_it(self):
+        from oold_llm_bench.corpus.schemaorg import parents_of, reached_by
+
+        classes, _ = self._collection()
+        found = reached_by(classes, ["Recipe", "HowToSupply"], parents_of(classes))
+        assert set(found) <= {"Recipe", "HowToSupply"}
+        for pairs in found.values():
+            assert all(holder in {"Recipe", "HowToSupply"} for holder, _ in pairs)
+
+    def test_the_entry_says_what_reaches_the_class(self):
+        from oold_llm_bench.corpus.schemaorg import parents_of, reached_by, render_class
+
+        classes, by = self._collection()
+        names = [c.name for c in classes]
+        ancestors = parents_of(classes)
+        entry = render_class(
+            by["HowToSupply"],
+            Variant.NATIVE,
+            with_links=True,
+            offered=names,
+            parents=ancestors,
+            reached_by=reached_by(classes, names, ancestors),
+        )
+        assert "reached by: " in entry
+        assert "Recipe.supply" in entry
+
+    def test_an_entry_asked_for_none_of_it_says_nothing(self):
+        from oold_llm_bench.corpus.schemaorg import render_class
+
+        _, by = self._collection()
+        assert "reached by" not in render_class(by["HowToSupply"], Variant.NATIVE, with_links=True)
