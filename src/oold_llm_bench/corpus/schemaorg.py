@@ -2493,7 +2493,12 @@ def render_class(
             lines.append(f"  {cls.description}")
         if cls.parent:
             lines.append(f"  parent: {cls.parent}")
-    shown = cls.own_slots[:max_slots] or cls.slots[:max_slots]
+    # Declared slots, and the inherited ones only where the class declares
+    # none and no offered ancestor states them instead. A class listing what
+    # its parent already lists says nothing the parent's entry does not, and
+    # `name`, `url` and `alternateName` came out on nine entries each.
+    inherited_shown = offered is None or not any(parent in set(offered) for parent in cls.parents)
+    shown = cls.own_slots[:max_slots] or (cls.slots[:max_slots] if inherited_shown else ())
     for slot in shown:
         text = f"  {property_identifier(slot.name, variant)} ({slot.kind.value})"
         if slot.choices:
@@ -2947,6 +2952,15 @@ def offerable_links(
     candidates = list(cls.own_links)
     taken = {link.name for link in candidates}
     for parent in (parents or {}).get(cls.name, ())[:1]:
+        # Only where the parent is not offered itself. Where it is, its entry
+        # already states the relation and repeating it describes the child by
+        # the ancestor: over a 63-class catalogue that put 781 inherited lines
+        # across 111 names, `aggregateRating` on 13 classes and `author` on
+        # 12, which is the failure the declared-only rule exists to avoid.
+        # Where it is absent there is nowhere else to read it, and `Recipe`
+        # would lose `supply` for want of a `HowTo` nobody offers.
+        if parent.name in names:
+            continue
         for link in parent.own_links:
             if link.name not in taken:
                 candidates.append(link)

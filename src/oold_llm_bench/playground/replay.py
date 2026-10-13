@@ -95,6 +95,19 @@ class ReplayClient:
     def answered(self) -> list[ExpectedInstance]:
         return [instance for instance in self.task.expected if instance.key not in self.omit]
 
+    @property
+    def planned(self) -> dict[str, str]:
+        """The key the plan step would hand each answered instance.
+
+        The plan assigns by position in the answer, so a replay stating the
+        corpus's own keys describes entities under names no later step knows:
+        an extract answer written under them resolves against nothing and
+        every edge comes back dangling. Mapped here rather than at each use,
+        because the plan, the entity bodies and the references all have to
+        agree on one set.
+        """
+        return {instance.key: f"e{index + 1}" for index, instance in enumerate(self.answered)}
+
     def invoke(
         self,
         messages: Sequence[Any],
@@ -140,7 +153,6 @@ class ReplayClient:
         return {
             "entities": [
                 {
-                    "id": instance.key,
                     "candidates": [instance.class_path],
                     "mention": self._mentions[instance.key],
                 }
@@ -153,9 +165,10 @@ class ReplayClient:
         return {"entities": [self._entity(instance, with_ids=with_ids) for instance in wanted]}
 
     def _entity(self, instance: ExpectedInstance, *, with_ids: bool) -> dict[str, Any]:
+        planned = self.planned
         body: dict[str, Any] = {"type": instance.class_path}
         if with_ids:
-            body["id"] = instance.key
+            body["id"] = planned.get(instance.key, instance.key)
         for prop, value in instance.fields.items():
             for item in value if isinstance(value, (list, tuple)) else [value]:
                 if isinstance(item, Reference):
@@ -163,7 +176,8 @@ class ReplayClient:
                     # single-shot answer that invented a target would score as
                     # an invented entity, which is worse than the omission.
                     if with_ids:
-                        body[prop] = self.point_at.get(f"{instance.key}.{prop}", item.key)
+                        target = self.point_at.get(f"{instance.key}.{prop}", item.key)
+                        body[prop] = planned.get(target, target)
                 elif isinstance(item, Quantity):
                     body[prop] = item.magnitude
                     body["unit"] = item.unit

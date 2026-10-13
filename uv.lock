@@ -1895,7 +1895,7 @@ wheels = [
 [[package]]
 name = "oold"
 version = "1.0.3"
-source = { git = "https://github.com/OO-LD/oold-python.git?rev=66e175929b448447d2c97d5f5884c83188bbe770#66e175929b448447d2c97d5f5884c83188bbe770" }
+source = { git = "https://github.com/OO-LD/oold-python.git?rev=fa10fcc9b1e0ec37e015388edbf8c7c6f73b4ca2#fa10fcc9b1e0ec37e015388edbf8c7c6f73b4ca2" }
 dependencies = [
     { name = "datamodel-code-generator" },
     { name = "jsondiff" },
@@ -1965,7 +1965,7 @@ requires-dist = [
     { name = "langchain-anthropic", marker = "extra == 'providers'", specifier = ">=0.3" },
     { name = "langchain-mistralai", marker = "extra == 'providers'", specifier = ">=0.2" },
     { name = "langchain-openai", marker = "extra == 'providers'", specifier = ">=0.3" },
-    { name = "oold", extras = ["agent"], marker = "extra == 'agent'", git = "https://github.com/OO-LD/oold-python.git?rev=66e175929b448447d2c97d5f5884c83188bbe770" },
+    { name = "oold", extras = ["agent"], marker = "extra == 'agent'", git = "https://github.com/OO-LD/oold-python.git?rev=fa10fcc9b1e0ec37e015388edbf8c7c6f73b4ca2" },
     { name = "oold-llm-bench", extras = ["agent", "providers"], marker = "extra == 'playground'" },
     { name = "panel", marker = "extra == 'playground'", specifier = ">=1.5" },
     { name = "panelini", marker = "extra == 'playground'", specifier = ">=1.0.1" },

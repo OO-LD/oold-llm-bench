@@ -1372,13 +1372,24 @@ class TestReplayRuns:
 
 class TestReplayClient:
     def test_the_plan_offers_every_entity_its_own_class(self):
+        """No id: the plan step assigns one by position and a replay stating
+        its own would describe entities under names no later step knows."""
         client = ReplayClient(linked_task())
         plan = client._plan()["entities"]
-        assert [entry["id"] for entry in plan] == ["e1", "e2"]
+        assert all("id" not in entry for entry in plan)
         assert [entry["candidates"] for entry in plan] == [["CreativeWork"], ["Organization"]]
 
     def test_an_omitted_entity_is_not_planned(self):
-        assert [entry["id"] for entry in ReplayClient(linked_task(), omit=["e1"])._plan()["entities"]] == ["e2"]
+        client = ReplayClient(linked_task(), omit=["e1"])
+        assert len(client._plan()["entities"]) == 1
+        assert client.planned == {"e2": "e1"}
+
+    def test_the_entities_are_written_under_the_keys_the_plan_assigns(self):
+        """Or an extract answer resolves against nothing and every edge
+        comes back dangling."""
+        client = ReplayClient(linked_task())
+        assert client.planned == {"e1": "e1", "e2": "e2"}
+        assert [e["id"] for e in client._entities(None, with_ids=True)["entities"]] == ["e1", "e2"]
 
     def test_a_fill_call_reports_only_the_ids_it_was_asked_for(self):
         mentions = {"e1": "Alpha (e1)", "e2": "Beta (e2)"}

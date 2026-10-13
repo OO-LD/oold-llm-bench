@@ -2534,8 +2534,22 @@ class TestTheLinksAClassIsOffered:
 
         classes = self._collection()
         by = {c.name: c for c in classes}
-        kept, _ = offerable_links(by["Recipe"], [c.name for c in classes], parents_of(classes))
+        # A catalogue without HowTo, which is the case the rule is for: with
+        # the parent offered its own entry states the relation and repeating
+        # it describes the child by the ancestor.
+        offered = [name for name in (c.name for c in classes) if name != "HowTo"]
+        kept, _ = offerable_links(by["Recipe"], offered, parents_of(classes))
         assert {"step", "supply", "tool"} <= {link.name for link in kept}
+
+    def test_a_parent_that_is_offered_states_its_own_relations(self):
+        from oold_llm_bench.corpus.schemaorg import offerable_links, parents_of
+
+        classes = self._collection()
+        by = {c.name: c for c in classes}
+        names = [c.name for c in classes]
+        kept, _ = offerable_links(by["Recipe"], names, parents_of(classes))
+        assert "supply" not in {link.name for link in kept}
+        assert "supply" in {link.name for link in offerable_links(by["HowTo"], names, parents_of(classes))[0]}
 
     def test_a_grandparents_are_not(self):
         """Admitting the whole chain gives Recipe 83 properties against 18,
@@ -2676,9 +2690,10 @@ class TestTheCatalogueEntryDescribesTheSchema:
         from oold_llm_bench.corpus.schemaorg import parents_of, render_class
 
         classes, recipe = self._recipe()
-        entry = render_class(
-            recipe, Variant.NATIVE, with_links=True, offered=[c.name for c in classes], parents=parents_of(classes)
-        )
+        # Without HowTo, which is the case the rule is for: offered itself,
+        # the parent states the relation on its own entry.
+        offered = [name for name in (cls.name for cls in classes) if name != "HowTo"]
+        entry = render_class(recipe, Variant.NATIVE, with_links=True, offered=offered, parents=parents_of(classes))
         assert "supply (link: HowToSupply)" in entry
         assert "step (link:" in entry
 
@@ -2711,7 +2726,7 @@ class TestWhichClassesReachAClass:
         from oold_llm_bench.corpus.schemaorg import parents_of, reached_by
 
         classes, _ = self._collection()
-        names = [c.name for c in classes]
+        names = [name for name in (c.name for c in classes) if name != "HowTo"]
         assert ("Recipe", "supply") in reached_by(classes, names, parents_of(classes))["HowToSupply"]
 
     def test_a_relation_the_schema_never_offers_is_not_counted(self):
@@ -2737,7 +2752,7 @@ class TestWhichClassesReachAClass:
         from oold_llm_bench.corpus.schemaorg import parents_of, reached_by, render_class
 
         classes, by = self._collection()
-        names = [c.name for c in classes]
+        names = [name for name in (c.name for c in classes) if name != "HowTo"]
         ancestors = parents_of(classes)
         entry = render_class(
             by["HowToSupply"],

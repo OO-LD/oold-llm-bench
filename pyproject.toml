@@ -39,7 +39,7 @@ dependencies = [
 # result is only placeable if it names the library commit it was measured
 # against. A published run that said ">=1.0.3" would not.
 agent = [
-    "oold[agent] @ git+https://github.com/OO-LD/oold-python.git@66e175929b448447d2c97d5f5884c83188bbe770",
+    "oold[agent] @ git+https://github.com/OO-LD/oold-python.git@fa10fcc9b1e0ec37e015388edbf8c7c6f73b4ca2",
 ]
 # Fetching a schema corpus. Not a core dependency, because rescoring published
 # records needs the grader and nothing else.
