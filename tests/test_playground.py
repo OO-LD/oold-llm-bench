@@ -1236,7 +1236,7 @@ class TestReadOuts:
         assert rows["entity properties after catalogue trim"] == "40 of 157"
 
         with_profile = schema_rows(None, declared=declared, sent=sent, profile=profile_for("anthropic"))
-        assert {"measure": "optional properties anthropic accepts", "value": 24} in with_profile
+        assert {"measure": "optional properties anthropic accepts", "value": 16} in with_profile
 
     def test_the_schema_panel_reports_what_the_provider_subset_removed(self):
         from oold.agent.provider import prepare, profile_for
@@ -1692,21 +1692,42 @@ class TestTheCatalogueTheEmbeddingConditionOffers:
     """
 
     VALUE_OBJECTS = (
+        "ActionAccessSpecification",
+        "AggregateRating",
+        "AlignmentObject",
+        "BedDetails",
+        "BreadcrumbList",
+        "BroadcastFrequencySpecification",
         "ContactPoint",
+        "DataFeedItem",
         "DefinedRegion",
         "DeliveryChargeSpecification",
+        "DigitalDocumentPermission",
         "Distance",
         "Energy",
+        "EnergyConsumptionDetails",
         "EngineSpecification",
+        "FloorPlan",
         "GeoCoordinates",
         "GeoShape",
+        "GeospatialGeometry",
+        "HealthPlanCostSharingSpecification",
+        "HowToSection",
+        "HowToStep",
+        "HowToSupply",
+        "HowToTool",
         "InteractionCounter",
+        "ItemList",
+        "ListItem",
         "LocationFeatureSpecification",
         "Mass",
+        "MerchantReturnPolicySeasonalOverride",
         "MonetaryAmount",
         "MonetaryAmountDistribution",
         "NutritionInformation",
         "Observation",
+        "OccupationalExperienceRequirements",
+        "OfferCatalog",
         "OfferShippingDetails",
         "OpeningHoursSpecification",
         "PostalAddress",
@@ -1714,12 +1735,17 @@ class TestTheCatalogueTheEmbeddingConditionOffers:
         "PriceSpecification",
         "PropertyValue",
         "QuantitativeValue",
+        "Rating",
         "RepaymentSpecification",
+        "Schedule",
+        "Seat",
+        "ServiceChannel",
         "ServicePeriod",
         "ShippingConditions",
         "ShippingDeliveryTime",
         "ShippingRateSettings",
         "ShippingService",
+        "StatisticalVariable",
         "StructuredValue",
         "TypeAndQuantityNode",
         "UnitPriceSpecification",
@@ -2048,3 +2074,37 @@ class TestADrawAsksForMoreThanAClassHas:
         corpus = load_schemaorg()
         tasks = sequence_tasks(corpus, count=2, seed=5, n_documents=3, n_slots=6)
         assert tasks
+
+
+class TestReplayAnswersTheShapeItWasAsked:
+    """The extract call names each planned id as a property of its own.
+
+    An answer listing entities under one wrapper is filed under a key that
+    shape does not have, so the call reads as having found nothing and the
+    whole offline path reports an empty graph without failing.
+    """
+
+    def _run(self, orchestration):
+        from oold_llm_bench.playground.corpora import load_schemaorg, schemaorg_tasks
+        from oold_llm_bench.playground.replay import ReplayClient
+        from oold_llm_bench.playground.session import Options, build_cell, run_once
+
+        task = schemaorg_tasks(load_schemaorg(), count=1, seed=1)[0]
+        cell = build_cell(task, Options(orchestration=orchestration, catalogue_size=None))
+        return run_once(cell, ReplayClient(task)).result
+
+    def test_the_keyed_extract_reports_the_entities(self):
+        result = self._run("multi_step")
+        assert len((result.payload or {}).get("entities") or []) == 2
+
+    def test_it_reports_them_as_the_other_orchestrations_do(self):
+        """Replay answers from the same truth whichever way it is asked, so a
+        difference between the two is the shape and not the corpus."""
+        keyed = self._run("multi_step")
+        listed = self._run("segmented")
+        assert len((keyed.payload or {}).get("entities") or []) == len((listed.payload or {}).get("entities") or [])
+
+    def test_the_edges_survive_the_keyed_shape(self):
+        """The key is the id, so a reference has something to point at and
+        the answer that drops ids would drop every edge with them."""
+        assert len(self._run("multi_step").links) == len(self._run("segmented").links) == 1

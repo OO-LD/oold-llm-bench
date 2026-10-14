@@ -46,6 +46,20 @@ _FILL_MARKER = "report only the entities identified as"
 _PROSE_MARKER = "Answer in plain prose"
 
 
+def _keys_of(response_format: dict[str, Any] | None) -> set[str] | None:
+    """The planned ids a keyed extract call asks for, or None for any other
+    call.
+
+    Recognised by what the shape asks for rather than by a flag: the keyed
+    call names every planned id as a property of its own, where every other
+    call this client answers puts the entities under one wrapper.
+    """
+    properties = (response_format or {}).get("properties") or {}
+    if not properties or {"entities", "fillable"} & set(properties):
+        return None
+    return set(properties)
+
+
 def _reply(prompt: str, answer: str) -> ChatResponse:
     """The reply a client returns, with tokens estimated from length.
 
@@ -138,6 +152,9 @@ class ReplayClient:
             self.calls.append("fill")
             return self._json(prompt, self._entities(_mentioned_in(prompt, self._mentions), with_ids=False))
         self.calls.append("extract")
+        keyed = _keys_of(response_format)
+        if keyed is not None:
+            return self._json(prompt, self._keyed(keyed))
         return self._json(prompt, self._entities(None, with_ids=False))
 
     def _json(self, prompt: str, payload: dict[str, Any]) -> ChatResponse:
@@ -159,6 +176,27 @@ class ReplayClient:
                 for instance in self.answered
             ]
         }
+
+    def _keyed(self, keys: set[str]) -> dict[str, Any]:
+        """The answer the keyed extract asks for, one object per planned id.
+
+        That call names each entity by the key the plan issued and asks for
+        its value under that key, so an answer listing entities under one
+        wrapper is filed under a key the schema does not have and the call
+        reads as having found nothing.
+        """
+        planned = self.planned
+        found: dict[str, Any] = {}
+        for instance in self.answered:
+            key = planned.get(instance.key, instance.key)
+            if key in keys:
+                # Built as the shape that has ids, because this one does:
+                # the key is the id. Only the slot is dropped, so the
+                # references survive, where asking for the shape without ids
+                # would leave every edge out.
+                body = self._entity(instance, with_ids=True)
+                found[key] = {name: value for name, value in body.items() if name != "id"}
+        return found
 
     def _entities(self, keys: set[str] | None, *, with_ids: bool) -> dict[str, Any]:
         wanted = [i for i in self.answered if keys is None or i.key in keys]
