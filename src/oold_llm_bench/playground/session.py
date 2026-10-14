@@ -129,6 +129,12 @@ class Options:
     """Off, because schema.org declares no unit enumeration. A quantity task
     turns it on, and the condition refuses it where there is nothing to pin."""
     unit_match: str = "exact"
+    property_flags: bool = False
+    """Whether the property step answers a boolean per property.
+
+    Off, because the form the results were taken against enumerates names. It
+    carries no enumeration, which is what a provider refuses to compile on a
+    wide class, and costs roughly twenty times the answer for it."""
     embed_nested: bool = False
     """Whether an object-valued property is offered as an object to fill.
 
@@ -156,6 +162,7 @@ class Options:
             describe_catalogue=self.describe_catalogue,
             pin_units=self.pin_units,
             unit_match=self.unit_match,
+            property_flags=self.property_flags,
             embed_nested=self.embed_nested,
             output_form="prose" if self.arm == "no-catalog-not-enforced-prose" else "json",
         )
