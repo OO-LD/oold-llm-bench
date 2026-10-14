@@ -2950,3 +2950,49 @@ class TestWhichClassesReachAClass:
 
         _, by = self._collection()
         assert "reached by" not in render_class(by["HowToSupply"], Variant.NATIVE, with_links=True)
+
+
+class TestAnEmbeddedObjectHoldsWhatItInherits:
+    """A supply says how much of something a step needs.
+
+    `HowToSupply` declares only `estimatedCost` and takes `requiredQuantity`
+    from `HowToItem`, so a declared-only reading leaves it unable to state a
+    quantity, which is half of what a supply is. The same rule the links
+    already take.
+    """
+
+    def _supply(self, depth, strict=False):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure, nested_schema
+        from oold_llm_bench.playground.corpora import schemas_directory
+
+        classes = load_classes(schemas_directory(), strict_readings=strict)
+        by = {cls.name: cls for cls in classes}
+        offered = catalogue_closure(classes, ["Recipe", "Person", "Organization", "Product"])
+        held = next(item for item in by["HowTo"].nested if item.name == "supply")
+        return nested_schema(held, classes, Variant.NATIVE, None, depth, offered)["items"]["properties"]
+
+    def test_an_inherited_embedding_is_held(self):
+        assert "requiredQuantity" in self._supply(2)
+
+    def test_it_is_not_held_at_the_level_that_carries_no_embedding(self):
+        """Depth one is slots and links and nothing below, which is the
+        condition every result so far was measured under."""
+        assert "requiredQuantity" not in self._supply(1)
+
+    def test_the_quantity_carries_its_own_properties(self):
+        quantity = (self._supply(2)["requiredQuantity"].get("items") or {}).get("properties") or {}
+        assert {"unitCode", "unitText", "minValue", "maxValue"} <= set(quantity)
+
+    def test_the_amount_itself_needs_the_stricter_reading(self):
+        """Loose takes `QuantitativeValue.value` as an embedded
+        `StructuredValue`, since schema.org gives it four ranges and the
+        loose rule prefers the embedding."""
+        loose = (self._supply(2)["requiredQuantity"].get("items") or {}).get("properties") or {}
+        strict = (self._supply(2, strict=True)["requiredQuantity"].get("items") or {}).get("properties") or {}
+        assert "value" not in loose
+        assert "value" in strict
+
+    def test_the_thing_supplied_is_still_reachable_beside_it(self):
+        """The quantity is what a supply says about the product, so losing
+        the product to gain the quantity would be no gain."""
+        assert "item" in self._supply(2)

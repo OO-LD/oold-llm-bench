@@ -3044,6 +3044,12 @@ def nested_schema(
     half exists nowhere in the schema, so the product comes out with nothing
     pointing at it.
 
+    *The objects it holds go in too, at the level below.* Resolved and not
+    declared, for the reason the links are: ``HowToSupply`` declares only
+    ``estimatedCost`` and takes ``requiredQuantity`` from ``HowToItem``, so
+    declared-only leaves a supply unable to say how much of something a step
+    needs, which is half of what a supply is.
+
     Resolved links and not declared ones, which is the reading
     :func:`branches_for` takes and the opposite of the rule above for slots.
     The slot rule is about noise: ``Thing`` gives every class ``name``, so
@@ -3081,7 +3087,7 @@ def nested_schema(
             for link in offerable_links(target, names)[0]:
                 properties.setdefault(property_identifier(link.name, variant), link_schema(link))
         if depth > 1:
-            for inner in target.own_nested:
+            for inner in target.nested:
                 properties.setdefault(
                     property_identifier(inner.name, variant),
                     nested_schema(inner, targets, variant, max_slots, depth - 1, offered),
