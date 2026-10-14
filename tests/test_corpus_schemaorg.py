@@ -2123,7 +2123,16 @@ class TestALexicalKindCarriesItsForm:
         pattern = re.compile(_LEXICAL_PATTERN[Kind.DURATION])
         assert pattern.match("PT1H30M")
         assert not pattern.match("90 minutes")
-        assert not pattern.match("P")
+
+    def test_the_duration_pattern_carries_no_lookaround(self):
+        """vLLM's grammar backend cannot compile one, and refused every
+        schema.org cell with a duration property outright. The cost is that a
+        bare `P` now validates, which the pattern was never the last defence
+        against: it is here for the notation."""
+        from oold_llm_bench.corpus.schemaorg import _LEXICAL_PATTERN
+
+        for written in _LEXICAL_PATTERN.values():
+            assert "(?=" not in written and "(?!" not in written and "(?<" not in written
 
     def test_a_kind_whose_json_type_already_says_it_carries_none(self):
         from oold_llm_bench.corpus.schemaorg import _LEXICAL_PATTERN, Kind
@@ -2194,15 +2203,17 @@ class TestAnEmbeddedObjectIsSomethingAnAnswerCanFill:
         assert "name" in {slot.name for slot in corpus["PostalAddress"].slots}
         assert "name" not in built["items"]["properties"]
 
-    def test_the_target_stops_at_the_catalogue_cap(self):
-        """One cap for the catalogue entry, the branches and the answer shape,
-        so an embedded property is one the entry for that class also shows."""
+    def test_the_target_carries_every_slot_unless_a_cap_is_asked_for(self):
+        """A dump truncates nothing on its own, so an embedded object is the
+        whole class and not the part of it that fitted."""
         wide = SchemaClass(
             name="Wide",
             slots=tuple(Slot(name=f"p{n}", kind=Kind.TEXT) for n in range(CATALOGUE_SLOTS + 8)),
         )
-        built = nested_schema(Nested(name="holds", ranges=("Wide",)), [wide], Variant.NATIVE)
-        assert len(built["items"]["properties"]) == CATALOGUE_SLOTS + 2
+        nested = Nested(name="holds", ranges=("Wide",))
+        assert len(nested_schema(nested, [wide], Variant.NATIVE)["items"]["properties"]) == CATALOGUE_SLOTS + 10
+        asked = nested_schema(nested, [wide], Variant.NATIVE, CATALOGUE_SLOTS)
+        assert len(asked["items"]["properties"]) == CATALOGUE_SLOTS + 2
 
     def test_a_range_the_collection_does_not_describe_contributes_nothing(self):
         built = nested_schema(Nested(name="holds", ranges=("NobodyDeclaredThis",)), [], Variant.NATIVE)
@@ -2212,6 +2223,67 @@ class TestAnEmbeddedObjectIsSomethingAnAnswerCanFill:
         built = nested_schema(self._address(corpus), list(corpus.values()), Variant.RENAMED)
         assert property_identifier("streetAddress", Variant.RENAMED) in built["items"]["properties"]
         assert "streetAddress" not in built["items"]["properties"]
+
+
+class TestAnEmbeddedObjectCanNameWhatItPointsAt:
+    """An entity written in place still points at entities stated elsewhere.
+
+    A supply states how much of something a step needs and names the product
+    it needs that much of. With the slots alone that second half exists
+    nowhere in the schema, so the product comes out with nothing pointing at
+    it.
+    """
+
+    SUPPLY = SchemaClass(
+        name="HowToSupply",
+        slots=(),
+        parents=("ListItem",),
+        links=(Link(name="item", ranges=("Product",)),),
+    )
+    PRODUCT = SchemaClass(name="Product", slots=(Slot(name="sku", kind=Kind.TEXT),))
+    HOLDER = Nested(name="supply", ranges=("HowToSupply",))
+
+    def _built(self, offered):
+        return nested_schema(self.HOLDER, [self.SUPPLY, self.PRODUCT], Variant.NATIVE, None, 1, offered)
+
+    def test_the_object_carries_a_slot_for_what_it_points_at(self):
+        built = self._built(["Product"])
+        assert "item" in built["items"]["properties"]
+        assert built["items"]["properties"]["item"]["items"]["x-oold-range"] == ["Product"]
+
+    def test_a_link_no_offered_class_can_satisfy_is_left_out(self):
+        """Offering it would give the object a relation nothing on the page
+        can fill, which is the rule :func:`offerable_links` already applies."""
+        assert "item" not in self._built(["Recipe"])["items"]["properties"]
+
+    def test_a_caller_naming_no_offered_class_gets_no_link(self):
+        """The ids a link points at are the plan's, and nothing here knows
+        whether the plan can hold one."""
+        assert "item" not in self._built(None)["items"]["properties"]
+
+    def test_a_link_the_target_inherits_counts(self):
+        """The slot rule above is about noise, and this is the other case:
+        ``HowToSupply`` declares no link at all and takes ``item`` from
+        ``ListItem``, so declared-only would leave the object no way to name
+        anything."""
+        inheriting = SchemaClass(
+            name="HowToSupply",
+            slots=(),
+            parents=("ListItem",),
+            links=(Link(name="item", ranges=("Product",), inherited=True),),
+        )
+        assert inheriting.own_links == ()
+        built = nested_schema(self.HOLDER, [inheriting, self.PRODUCT], Variant.NATIVE, None, 1, ["Product"])
+        assert "item" in built["items"]["properties"]
+
+    def test_the_range_of_that_link_is_declared_for_the_agent_to_pin(self):
+        """A slot the pipeline cannot pin is a free string, and the entity it
+        names is outside the plan. The class declaring it is never offered as
+        an answer, so the offered set alone does not reach it."""
+        from oold_llm_bench.corpus.schemaorg import _ranges_of
+
+        holder = SchemaClass(name="HowTo", slots=(), nested=(self.HOLDER,))
+        assert _ranges_of([holder], [holder, self.SUPPLY, self.PRODUCT])["item"] == ["Product"]
 
 
 class TestHowDeepAnEmbeddingGoes:
@@ -2266,8 +2338,8 @@ class TestTheAnswerShapeIsUnchangedWithTheAxisOff:
     @pytest.mark.parametrize(
         ("variant", "digest"),
         [
-            (Variant.NATIVE, "0a565c6bd20496b51629e10173037f8f62ed74cedcfab32f3177a16466ed2cad"),
-            (Variant.RENAMED, "6c0fc89a2a86a7d6ae20353b020b4e8f7e76896d09c7b483582ed65465f585f3"),
+            (Variant.NATIVE, "bc2f0e6eb943a4ebc0e1bf2d6cc1a686243d33083d79a9fed36649d1c241e388"),
+            (Variant.RENAMED, "013b236299e169631808e37e0c6b49427f763e78577698b3791d1b77abaf5a3d"),
         ],
     )
     def test_the_answer_schema_hashes_as_it_did(self, tmp_path, variant, digest):
@@ -2277,8 +2349,8 @@ class TestTheAnswerShapeIsUnchangedWithTheAxisOff:
     @pytest.mark.parametrize(
         ("variant", "digest"),
         [
-            (Variant.NATIVE, "848ae7691bf5f43dcaf13b5e295488382612ed2705710121f5b67e129d5523fd"),
-            (Variant.RENAMED, "3e9829c1a1afd8049aa8aad9398bf73d0e082adbb2878b40d13bd8526eb87dcb"),
+            (Variant.NATIVE, "28f5a4616aa9404361b195e4b0d1114eaba4adc519771593a33a0d6816dd9ad3"),
+            (Variant.RENAMED, "7e22b528a2a2f46063804758ea40bc043bf57e36b7cf72c9b6a4418c0635d8c5"),
         ],
     )
     def test_the_branches_hash_as_they_did(self, tmp_path, variant, digest):
@@ -2336,8 +2408,8 @@ class TestTheStricterReadingIsOffByDefault:
 
         loose = {cls.name: cls for cls in load_classes(schemas_directory())}
         strict = {cls.name: cls for cls in load_classes(schemas_directory(), strict_readings=True)}
-        assert "recipeIngredient" in {link.name for link in loose["Recipe"].own_links}
-        assert "recipeIngredient" in {item.name for item in strict["Recipe"].own_nested}
+        assert "recipeInstructions" in {link.name for link in loose["Recipe"].own_links}
+        assert "recipeInstructions" in {item.name for item in strict["Recipe"].own_nested}
         assert "value" in {item.name for item in loose["QuantitativeValue"].own_nested}
         assert "value" in {slot.name for slot in strict["QuantitativeValue"].own_slots}
 
@@ -2518,10 +2590,10 @@ class TestWhichClassesTheCollectionOnlyEverEmbeds:
 class TestTheLinksAClassIsOffered:
     """A class that can type a thing and not attach it states no edge.
 
-    Measured on one recipe page over a 63-class catalogue: 28 entities, every
-    one correctly typed as a HowToStep or a HowToSupply, and not a single
-    link. `Recipe` declares `recipeIngredient` and inherits `step`, `supply`
-    and `tool` from `HowTo`.
+    One recipe page came back with every entity correctly typed as a
+    HowToStep or a HowToSupply and not a single link. `Recipe` declares
+    `recipeIngredient` and inherits `step`, `supply` and `tool` from
+    `HowTo`.
     """
 
     def _collection(self):
@@ -2529,65 +2601,144 @@ class TestTheLinksAClassIsOffered:
 
         return load_classes(schemas_directory())
 
-    def test_a_parents_relations_are_offered_to_the_child(self):
-        from oold_llm_bench.corpus.schemaorg import offerable_links, parents_of
-
-        classes = self._collection()
-        by = {c.name: c for c in classes}
-        # A catalogue without HowTo, which is the case the rule is for: with
-        # the parent offered its own entry states the relation and repeating
-        # it describes the child by the ancestor.
-        offered = [name for name in (c.name for c in classes) if name != "HowTo"]
-        kept, _ = offerable_links(by["Recipe"], offered, parents_of(classes))
-        assert {"step", "supply", "tool"} <= {link.name for link in kept}
-
-    def test_a_parent_that_is_offered_states_its_own_relations(self):
-        from oold_llm_bench.corpus.schemaorg import offerable_links, parents_of
+    def test_a_branch_carries_what_the_class_inherits(self):
+        """Answered the catalogue's way, a `HowToSection` lost every
+        `CreativeWork` relation and the step list became inexpressible."""
+        from oold_llm_bench.corpus.schemaorg import offerable_links
 
         classes = self._collection()
         by = {c.name: c for c in classes}
         names = [c.name for c in classes]
-        kept, _ = offerable_links(by["Recipe"], names, parents_of(classes))
-        assert "supply" not in {link.name for link in kept}
-        assert "supply" in {link.name for link in offerable_links(by["HowTo"], names, parents_of(classes))[0]}
+        kept, _ = offerable_links(by["Recipe"], names)
+        assert "step" in {link.name for link in kept}
+        assert {link.name for link in by["CreativeWork"].own_links} <= {link.name for link in kept}
 
-    def test_a_grandparents_are_not(self):
-        """Admitting the whole chain gives Recipe 83 properties against 18,
-        almost all of them CreativeWork's, which is what declaring-only
-        avoids."""
-        from oold_llm_bench.corpus.schemaorg import offerable_links, parents_of
+    def test_an_entry_states_what_the_class_declares(self):
+        """JSON Schema composes, so the entry above states the rest."""
+        from oold_llm_bench.corpus.schemaorg import offerable_links
 
         classes = self._collection()
         by = {c.name: c for c in classes}
-        kept, _ = offerable_links(by["Recipe"], [c.name for c in classes], parents_of(classes))
-        creative_work_only = {link.name for link in by["CreativeWork"].own_links}
-        assert not ({link.name for link in kept} & creative_work_only - {"step", "supply", "tool"})
-        assert len(kept) < 20
+        names = [c.name for c in classes]
+        kept, _ = offerable_links(by["Recipe"], names, declared_only=True)
+        assert "step" not in {link.name for link in kept}
+        assert "recipeInstructions" in {link.name for link in kept}
+        assert "step" in {link.name for link in offerable_links(by["HowTo"], names, declared_only=True)[0]}
+
+    def test_a_redefined_property_counts_as_declared(self):
+        """A name the class states itself wins over the inherited one, so the
+        entry has to carry it however far up it was first declared."""
+        from oold_llm_bench.corpus.schemaorg import offerable_links
+
+        classes = self._collection()
+        redefined = [
+            (cls, link)
+            for cls in classes
+            for link in cls.own_links
+            if any(link.name in {other.name for other in base.links} for base in classes if base.name in cls.parents)
+        ]
+        assert redefined, "no class redefines an inherited link, so the rule is untested"
+        cls, link = redefined[0]
+        kept, _ = offerable_links(cls, [c.name for c in classes], declared_only=True)
+        assert link.name in {one.name for one in kept}
 
     def test_a_link_no_offered_class_can_satisfy_is_dropped(self):
-        from oold_llm_bench.corpus.schemaorg import offerable_links, parents_of
+        from oold_llm_bench.corpus.schemaorg import offerable_links
 
         classes = self._collection()
         by = {c.name: c for c in classes}
-        kept, dropped = offerable_links(by["Recipe"], ["Recipe", "ItemList"], parents_of(classes))
-        assert "supply" in {link.name for link in dropped}
-        assert "supply" not in {link.name for link in kept}
+        kept, dropped = offerable_links(by["Recipe"], ["Recipe", "ItemList"])
+        assert "step" in {link.name for link in dropped}
+        assert "step" not in {link.name for link in kept}
 
     def test_the_drop_is_reported_rather_than_silent(self):
-        from oold_llm_bench.corpus.schemaorg import parents_of, warn_unreachable_links
+        from oold_llm_bench.corpus.schemaorg import warn_unreachable_links
 
         classes = self._collection()
         by = {c.name: c for c in classes}
-        notes = warn_unreachable_links([by["Recipe"]], ["Recipe", "ItemList"], parents_of(classes))
-        assert notes and "supply" in notes[0]
-        assert "Recipe" in notes[0]
+        notes = warn_unreachable_links([by["HowTo"]], ["HowTo", "ItemList"])
+        assert notes and "step" in notes[0]
+        assert "HowTo" in notes[0]
 
     def test_a_catalogue_that_satisfies_everything_warns_about_nothing(self):
-        from oold_llm_bench.corpus.schemaorg import parents_of, warn_unreachable_links
+        from oold_llm_bench.corpus.schemaorg import warn_unreachable_links
 
         classes = self._collection()
         by = {c.name: c for c in classes}
-        assert warn_unreachable_links([by["Recipe"]], [c.name for c in classes], parents_of(classes)) == []
+        assert warn_unreachable_links([by["Recipe"]], [c.name for c in classes]) == []
+
+
+class TestTheCatalogueIsClosedUpwards:
+    """A catalogue is read by following what an entry extends.
+
+    Built by link closure alone, most classes had an ancestor nowhere in the
+    catalogue, so `ContactPoint` named a `StructuredValue` that was not there
+    to read.
+    """
+
+    def _collection(self):
+        from oold_llm_bench.playground.corpora import schemas_directory
+
+        return load_classes(schemas_directory())
+
+    def test_every_base_of_a_kept_class_is_kept(self):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        by = {c.name: c for c in classes}
+        kept = set(catalogue_closure(classes, ["Recipe", "HowToSupply", "ContactPoint"]))
+        for name in kept:
+            assert {base for base in by[name].parents if base in by} <= kept, name
+
+    def test_it_follows_every_base_and_not_the_first(self):
+        """A class may declare more than one, and `LocalBusiness` is an
+        `Organization` and a `Place`."""
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        kept = set(catalogue_closure(classes, ["LocalBusiness"]))
+        assert {"Organization", "Place"} <= kept
+
+    def test_the_leaves_asked_for_are_in_it(self):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        assert {"Recipe", "Person"} <= set(catalogue_closure(classes, ["Recipe", "Person"]))
+
+    def test_a_link_depth_pulls_in_what_the_leaves_point_at(self):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        near = set(catalogue_closure(classes, ["Recipe"]))
+        reached = set(catalogue_closure(classes, ["Recipe"], link_depth=1))
+        assert "Diet" in reached
+        assert "Diet" not in near
+        assert near <= reached
+
+    def test_a_nested_class_is_never_offered(self):
+        """It reaches a document inside the property holding it, so offering
+        it to the step that chooses classes would plan an entity with nowhere
+        to live."""
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        reached = set(catalogue_closure(classes, ["Recipe", "Person"], link_depth=2))
+        assert not {"HowToSupply", "ItemList", "ListItem", "QuantitativeValue"} & reached
+
+    def test_what_a_link_brings_in_is_closed_upwards_too(self):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        by = {c.name: c for c in classes}
+        kept = set(catalogue_closure(classes, ["Recipe"], link_depth=1))
+        for name in kept:
+            assert {base for base in by[name].parents if base in by} <= kept, name
+
+    def test_a_name_the_collection_does_not_hold_is_ignored(self):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        assert catalogue_closure(classes, ["NoSuchClass"]) == ()
 
 
 class TestTheStricterReadingAgainstTheCollection:
@@ -2621,7 +2772,9 @@ class TestTheStricterReadingAgainstTheCollection:
     def test_an_ingredient_is_the_property_value_and_not_the_list_it_sits_in(self, loose, strict):
         """`recipeIngredient` points at an `ItemList` or embeds a
         `PropertyValue`, and an ingredient is not a list member."""
-        assert [link.ranges for link in loose["Recipe"].own_links if link.name == "recipeIngredient"] == [("ItemList",)]
+        assert [item.ranges for item in loose["Recipe"].own_nested if item.name == "recipeIngredient"] == [
+            ("ItemList",)
+        ]
         assert [item.ranges for item in strict["Recipe"].own_nested if item.name == "recipeIngredient"] == [
             ("PropertyValue",)
         ]
@@ -2645,7 +2798,7 @@ class TestTheStricterReadingAgainstTheCollection:
         """`supply` points at a `HowToSupply` and nothing else. Dropping the
         target would leave the property unreadable rather than better read,
         and `Recipe` was given these relations deliberately."""
-        offered = {link.name: link.ranges for link in strict["HowTo"].own_links}
+        offered = {item.name: item.ranges for item in strict["HowTo"].own_nested}
         assert offered["supply"] == ("HowToSupply",)
         assert offered["tool"] == ("HowToTool",)
 
@@ -2676,26 +2829,37 @@ class TestTheCatalogueEntryDescribesTheSchema:
         classes = load_classes(schemas_directory())
         return classes, {c.name: c for c in classes}["Recipe"]
 
-    def test_the_entry_lists_the_links_the_branch_carries(self):
-        from oold_llm_bench.corpus.schemaorg import offerable_links, parents_of, render_class
+    def test_the_entry_lists_what_the_class_declares(self):
+        from oold_llm_bench.corpus.schemaorg import offerable_links, render_class
 
         classes, recipe = self._recipe()
         names = [c.name for c in classes]
-        entry = render_class(recipe, Variant.NATIVE, with_links=True, offered=names, parents=parents_of(classes))
-        offered = {link.name for link in offerable_links(recipe, names, parents_of(classes))[0]}
+        entry = render_class(recipe, Variant.NATIVE, with_links=True, offered=names)
+        offered = {link.name for link in offerable_links(recipe, names, declared_only=True)[0]}
         for name in offered:
             assert name in entry, name
 
-    def test_a_parents_relation_appears_in_the_entry(self):
-        from oold_llm_bench.corpus.schemaorg import parents_of, render_class
+    def test_the_entry_names_every_base_it_extends(self):
+        """A reader resolves the inherited half by following them, so one of
+        two bases is half a class: `LocalBusiness` is an `Organization` and a
+        `Place`."""
+        from oold_llm_bench.corpus.schemaorg import render_class
+
+        classes, _ = self._recipe()
+        local = {c.name: c for c in classes}["LocalBusiness"]
+        entry = render_class(local, Variant.NATIVE, with_links=True, offered=[c.name for c in classes])
+        assert "extends: " in entry
+        for base in local.parents:
+            assert base in entry, base
+
+    def test_an_inherited_relation_is_left_to_the_entry_that_declares_it(self):
+        from oold_llm_bench.corpus.schemaorg import render_class
 
         classes, recipe = self._recipe()
-        # Without HowTo, which is the case the rule is for: offered itself,
-        # the parent states the relation on its own entry.
-        offered = [name for name in (cls.name for cls in classes) if name != "HowTo"]
-        entry = render_class(recipe, Variant.NATIVE, with_links=True, offered=offered, parents=parents_of(classes))
-        assert "supply (link: HowToSupply)" in entry
-        assert "step (link:" in entry
+        names = [cls.name for cls in classes]
+        entry = render_class(recipe, Variant.NATIVE, with_links=True, offered=names)
+        assert "supply (link: HowToSupply)" not in entry
+        assert "recipeInstructions (link:" in entry
 
     def test_an_entry_asked_for_no_catalogue_still_lists_what_it_declares(self):
         """The old call shape, so a caller that passes neither is unchanged."""
@@ -2703,7 +2867,7 @@ class TestTheCatalogueEntryDescribesTheSchema:
 
         _, recipe = self._recipe()
         entry = render_class(recipe, Variant.NATIVE, with_links=True)
-        assert "recipeIngredient (link:" in entry
+        assert "recipeInstructions (link:" in entry
         assert "supply" not in entry
 
 
@@ -2712,7 +2876,7 @@ class TestWhichClassesReachAClass:
 
     A step choosing between two defensible classes cannot otherwise see that
     one of them can be attached to the rest of the document and the other
-    cannot. On one recipe page 17 ingredients were typed `Product`, which no
+    cannot. One recipe page had its ingredients typed `Product`, which no
     property of a `Recipe` can hold, and every one came out isolated.
     """
 
@@ -2723,47 +2887,63 @@ class TestWhichClassesReachAClass:
         return classes, {c.name: c for c in classes}
 
     def test_a_class_a_property_can_hold_names_the_property(self):
-        from oold_llm_bench.corpus.schemaorg import parents_of, reached_by
-
-        classes, _ = self._collection()
-        names = [name for name in (c.name for c in classes) if name != "HowTo"]
-        assert ("Recipe", "supply") in reached_by(classes, names, parents_of(classes))["HowToSupply"]
-
-    def test_a_relation_the_schema_never_offers_is_not_counted(self):
-        """`material` is CreativeWork's, and a Recipe branch never carries it,
-        so a step told a Recipe reaches a Product that way is told of a
-        relation it cannot state."""
-        from oold_llm_bench.corpus.schemaorg import parents_of, reached_by
+        from oold_llm_bench.corpus.schemaorg import reached_by
 
         classes, _ = self._collection()
         names = [c.name for c in classes]
-        assert ("Recipe", "material") not in reached_by(classes, names, parents_of(classes))["Product"]
+        assert ("HowTo", "supply") in reached_by(classes, names)["HowToSupply"]
 
-    def test_a_class_outside_the_catalogue_reaches_nothing_in_it(self):
-        from oold_llm_bench.corpus.schemaorg import parents_of, reached_by
+    def test_the_declaring_class_is_named_once_and_not_every_subclass(self):
+        """`ItemList` came out reached by `accessModeSufficient` from every
+        `CreativeWork` subclass, which is one relation said many times."""
+        from oold_llm_bench.corpus.schemaorg import reached_by
 
         classes, _ = self._collection()
-        found = reached_by(classes, ["Recipe", "HowToSupply"], parents_of(classes))
+        names = [c.name for c in classes]
+        holders = [holder for holder, prop in reached_by(classes, names)["ItemList"] if prop == "accessModeSufficient"]
+        assert holders == ["CreativeWork"]
+
+    def test_a_relation_no_dumped_class_declares_is_not_counted(self):
+        from oold_llm_bench.corpus.schemaorg import reached_by
+
+        classes, _ = self._collection()
+        names = [c.name for c in classes]
+        assert ("Recipe", "material") not in reached_by(classes, names)["Product"]
+
+    def test_a_class_outside_the_catalogue_reaches_nothing_in_it(self):
+        from oold_llm_bench.corpus.schemaorg import reached_by
+
+        classes, _ = self._collection()
+        found = reached_by(classes, ["Recipe", "HowToSupply"])
         assert set(found) <= {"Recipe", "HowToSupply"}
         for pairs in found.values():
             assert all(holder in {"Recipe", "HowToSupply"} for holder, _ in pairs)
 
     def test_the_entry_says_what_reaches_the_class(self):
-        from oold_llm_bench.corpus.schemaorg import parents_of, reached_by, render_class
+        from oold_llm_bench.corpus.schemaorg import reached_by, render_class
 
         classes, by = self._collection()
-        names = [name for name in (c.name for c in classes) if name != "HowTo"]
-        ancestors = parents_of(classes)
+        names = [c.name for c in classes]
         entry = render_class(
             by["HowToSupply"],
             Variant.NATIVE,
             with_links=True,
             offered=names,
-            parents=ancestors,
-            reached_by=reached_by(classes, names, ancestors),
+            reached_by=reached_by(classes, names),
         )
         assert "reached by: " in entry
-        assert "Recipe.supply" in entry
+        assert "HowTo.supply" in entry
+
+    def test_the_line_is_not_truncated(self):
+        from oold_llm_bench.corpus.schemaorg import reached_by, render_class
+
+        classes, by = self._collection()
+        names = [c.name for c in classes]
+        incoming = reached_by(classes, names)
+        entry = render_class(by["ItemList"], Variant.NATIVE, with_links=True, offered=names, reached_by=incoming)
+        assert "more" not in entry.split("reached by: ")[1]
+        for holder, prop in incoming["ItemList"]:
+            assert f"{holder}.{prop}" in entry
 
     def test_an_entry_asked_for_none_of_it_says_nothing(self):
         from oold_llm_bench.corpus.schemaorg import render_class
