@@ -29,6 +29,7 @@ __all__ = [
     "balance",
     "documents_for",
     "quantity_tasks",
+    "supply_tasks",
     "synthetic_schemaorg_tasks",
     "wdc_tasks",
     "wikidata_schemaorg_tasks",
@@ -277,3 +278,24 @@ def synthetic_schemaorg_tasks(per_class: int, schemas: Path | None = None, n_slo
         for seed in range(index * 10_000, index * 10_000 + per_class)
     ]
     return balance(tasks, per_class)
+
+
+def supply_tasks(count: int, schemas: Path | None = None, seed: int = 0) -> list[TaskRecord]:
+    """Procedures that consume amounts of things, as tasks.
+
+    The reified relation, which no other corpus here states: the amount
+    belongs neither to the procedure nor to the ingredient but to the pair,
+    so a graph that files it on either end has lost what it was for.
+
+    Not balanced. Every document holds one procedure and several supplies,
+    so the class mix is a property of the draw and holding it to a count per
+    class would mean drawing until the mix came out, which changes what the
+    documents are rather than how many there are.
+
+    ``schemas`` resolves the pinned module for the reason
+    :func:`synthetic_schemaorg_tasks` gives.
+    """
+    from oold_llm_bench.corpus import SCHEMAORG, load_classes, resolve_module
+    from oold_llm_bench.corpus.supply import generate
+
+    return generate(load_classes(schemas or resolve_module(SCHEMAORG)), count=count, seed=seed)
