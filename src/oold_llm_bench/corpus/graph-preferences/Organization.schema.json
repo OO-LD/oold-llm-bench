@@ -1,0 +1,13 @@
+{
+  "title": "Organization",
+  "properties": {
+    "numberOfEmployees": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "aggregateRating": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    }
+  }
+}

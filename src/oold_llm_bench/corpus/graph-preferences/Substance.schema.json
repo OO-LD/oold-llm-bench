@@ -1,0 +1,10 @@
+{
+  "title": "Substance",
+  "$comment": "Reparented under Thing, and described by what separates it from a product. schema.org puts matter of defined composition under MedicalEntity, which drags a medical branch into any catalogue that needs a word for a material. Without the distinction stated, a recipe's ingredients were typed Product and the recipe's own amounts went into the product's size.",
+  "allOf": [
+    {
+      "$ref": "Thing.schema.json"
+    }
+  ],
+  "description": "Matter named and used but not itself offered for sale. A material has no weight, no size and no price of its own, because those are facts about a thing that is offered. How much of a material something uses belongs on the relation that uses it."
+}

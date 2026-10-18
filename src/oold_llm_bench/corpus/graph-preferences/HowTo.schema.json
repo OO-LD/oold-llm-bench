@@ -1,0 +1,19 @@
+{
+  "title": "HowTo",
+  "properties": {
+    "estimatedCost": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "yield": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "supply": {
+      "description": "A sub-property of instrument. A supply consumed when performing instructions or a direction. One supply per thing consumed, each naming what it is and how much of it is needed.",
+      "$comment": "Description refined: schema.org's wording invites the amount onto the thing."
+    },
+    "material": null
+  },
+  "$comment": "`material` removed here and kept on CreativeWork. A work can be made of something and a planned process cannot: saying a procedure is made of flour states a composition that does not exist. What the procedure uses is `supply`, which names the thing and how much of it is needed, so the link is not a shorter way to say the same thing but a different and false one."
+}

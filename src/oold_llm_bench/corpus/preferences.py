@@ -1,0 +1,305 @@
+"""The preferred graph structure, declared over schema.org rather than coded.
+
+schema.org states no cardinality and draws no line between a thing and a
+qualifier, so a pipeline building a typed graph from it has to decide both.
+Those decisions lived as Python constants consulted while rendering: a tuple
+of subtree roots that are never entities, a set of links that hold many on
+purpose, a set of nested properties that take one object. Each is a real claim
+about how to read schema.org, none of them was readable outside this package,
+and nothing could diff schema.org against what we actually mean by it.
+
+Here they are a patch. The base collection stays byte-exact, and the
+refinement is a JSON Merge Patch (:rfc:`7396`) applied per class on load, so
+the preference can be published, reviewed and versioned on its own.
+
+Merge patch and not OpenAPI Overlay: an overlay addresses nodes with JSONPath
+and carries actions, which suits editing a document whose shape you do not
+control. Here the unit is a class and the edit is "add this keyword to this
+property", which merge patch states directly. Its one limitation, that an
+array element cannot be removed, costs nothing because no refinement removes
+one: cardinality is stated as a keyword on the property rather than by
+rewriting a list.
+
+The keywords are namespaced ``x-graph-`` and not ``x-oold-``. They say how
+this benchmark prefers to build a graph, which is a question for a profile,
+and minting an ``x-oold-`` keyword is for the schema project to do once the
+preference has earned it.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from collections import deque
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+ENVIRONMENT = "OOLD_GRAPH_PREFERENCES"
+"""Patch directories to read instead of the shipped one, os.pathsep separated.
+
+A preference is a claim about how to build a graph, so it is a thing to
+measure rather than to settle by argument, and pointing at another directory
+is the whole of what a condition has to change to measure one.
+"""
+
+PREFERENCES = Path(__file__).with_name("graph-preferences")
+"""Where the shipped patch lives: a schema collection like any other.
+
+One file per class, named and titled the way the source collection names and
+titles it, so applying it is a name match and nothing else. A patch file whose
+class the source does not hold is a class the patch adds.
+"""
+
+SUFFIX = ".schema.json"
+
+WRITTEN_INSIDE = "x-graph-written-inside"
+"""Set on a class whose instances are written inside the thing they qualify.
+
+A `QuantitativeValue` is not a thing, it is how much of one. The subtree below
+such a class is never offered as a class an entity may be, so nothing is ever
+planned as one and nothing points at one by key.
+"""
+
+SINGLE = "x-graph-single"
+"""Set on a property that takes one value rather than a list of them.
+
+Stated on the property so the shape follows from the declaration: a slot
+carrying this is rendered as the value itself and not as an array of one. A
+cap on an array says the same thing and is advisory on at least one provider,
+which returned two objects under a `maxItems` of 1.
+"""
+
+MANY = "x-graph-many"
+"""Set on a link inside a written-inside object that holds many on purpose.
+
+Every other link written inside such an object points at one entity, because
+the object is the unit that repeats. A list's members are the case where many
+is the meaning rather than a collapse of it.
+"""
+
+
+def load(directories: Sequence[Path] | None = None) -> dict[str, dict[str, Any]]:
+    """The patch, keyed by the class each file refines.
+
+    Several directories layer in order, each one merged over the last, so a
+    profile can be built from a shared base and a local override without
+    either knowing about the other.
+    """
+    found: dict[str, dict[str, Any]] = {}
+    for directory in directories if directories is not None else _declared():
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob(f"*{SUFFIX}")):
+            schema = json.loads(path.read_text(encoding="utf-8"))
+            name = schema.get("title") or path.name[: -len(SUFFIX)]
+            found[name] = _combine(found.get(name), schema)
+    return found
+
+
+def _declared() -> tuple[Path, ...]:
+    """The directories to read, from the environment or the shipped one."""
+    chosen = os.environ.get(ENVIRONMENT)
+    if not chosen:
+        return (PREFERENCES,)
+    return tuple(Path(part) for part in chosen.split(os.pathsep) if part)
+
+
+def _combine(base: Any, over: Any) -> Any:
+    """Layer one patch over another, keeping ``null`` as the value it is.
+
+    Not :func:`merge`, which applies a patch to a document and so treats
+    ``null`` as the instruction to remove a member. Two patches are not a
+    document: a layer saying a class does not carry a property is stating
+    that, and merging it away would lose the statement before anything read
+    it. Applying the combined patch is where ``null`` does its work.
+    """
+    if not isinstance(over, dict):
+        return over
+    combined = dict(base) if isinstance(base, dict) else {}
+    for name, value in over.items():
+        combined[name] = value if value is None else _combine(combined.get(name), value)
+    return combined
+
+
+def merge(target: Any, patch: Any) -> Any:
+    """JSON Merge Patch, :rfc:`7396` section 2, applied to a copy.
+
+    ``null`` removes the member it names, an object merges member by member,
+    and anything else replaces. The target is not modified, because the
+    schemas are read once and patched per caller.
+    """
+    if not isinstance(patch, dict):
+        return patch
+    merged = dict(target) if isinstance(target, dict) else {}
+    for name, value in patch.items():
+        if value is None:
+            merged.pop(name, None)
+        else:
+            merged[name] = merge(merged.get(name), value)
+    return merged
+
+
+def suppressed(patch: dict[str, dict[str, Any]]) -> dict[str, frozenset[str]]:
+    """Per class, the properties the patch says it does not carry.
+
+    :rfc:`7396` removes a member by setting it to ``null``, and that is what a
+    profile means by "this class has no such property". Deleting it from the
+    class's own map is not enough on its own: schema.org puts inheritance in
+    an ``allOf`` reference, so a property removed from a subclass arrives
+    again from the ancestor that declares it. The names are read off the patch
+    before the merge, because afterwards a removed member and one that was
+    never there are the same thing.
+
+    A `HowToSupply` has a name in schema.org because everything does, and a
+    supply is not a thing with a name: it is the fact that a procedure needs
+    four ounces of something. Offered the slot, a step with no other way to
+    say which ingredient a supply was for wrote the ingredient's key into it.
+    """
+    found: dict[str, frozenset[str]] = {}
+    for name, entry in patch.items():
+        properties = entry.get("properties") if isinstance(entry, dict) else None
+        if not isinstance(properties, dict):
+            continue
+        gone = frozenset(prop for prop, body in properties.items() if body is None)
+        if gone:
+            found[name] = gone
+    return found
+
+
+def declares_a_class(entry: dict[str, Any]) -> bool:
+    """Whether a patch file is a class rather than a refinement of one.
+
+    A profile that needs a class the source has no word for should be able to
+    bring one, and a refinement naming a class the caller did not load should
+    not become a half-formed one. The two are told apart by what the file
+    says: a class declares its shape with ``type`` or its place with
+    ``allOf``, and a refinement declares neither because the class it refines
+    already did.
+    """
+    return bool(entry.get("type") or entry.get("allOf"))
+
+
+def apply(
+    raw: dict[str, dict[str, Any]],
+    patch: dict[str, dict[str, Any]] | None = None,
+    parents: Mapping[str, Sequence[str]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Every loaded class with its refinement merged in.
+
+    A patch file that declares a class the source does not hold adds it; one
+    that only refines a class the source does not hold is dropped rather than
+    raising, because the preference is written against schema.org as a whole
+    and a caller may have loaded a subset of it. :func:`declares_a_class`
+    says which is which.
+
+    ``parents`` is what makes refining an inherited property work. Merge patch
+    is defined over one document, and these documents put inheritance in an
+    ``allOf`` reference rather than in the member being refined:
+    ``HowToSupply`` carries no ``item`` of its own, so patching a description
+    onto it produced a new member holding a description and nothing else,
+    which carries no range and is not a property at all. Given the chain, the
+    nearest ancestor's whole member is seeded first and the patch merges onto
+    that, which is the result the RFC describes against a document whose
+    references have been resolved.
+
+    A class that refines an inherited property declares it, and that is the
+    reading everything downstream takes: the member is now the class's own,
+    the ancestor keeps its unrefined one, and a catalogue built from either
+    says what that class means by the property rather than what its ancestor
+    did.
+    """
+    held = load() if patch is None else patch
+    seeded = _seed(raw, held, parents or {})
+    added = {name: entry for name, entry in held.items() if name not in seeded and declares_a_class(entry)}
+    patched = {name: merge(schema, held[name]) if name in held else schema for name, schema in seeded.items()}
+    return {**patched, **added}
+
+
+def _seed(
+    raw: dict[str, dict[str, Any]],
+    patch: dict[str, dict[str, Any]],
+    parents: Mapping[str, Sequence[str]],
+) -> dict[str, dict[str, Any]]:
+    """Each refined member filled in from the nearest ancestor that has it."""
+    seeded = dict(raw)
+    for name, entry in patch.items():
+        wanted = entry.get("properties") if isinstance(entry, dict) else None
+        if name not in seeded or not isinstance(wanted, dict):
+            continue
+        own = dict(seeded[name].get("properties") or {})
+        added = False
+        for prop in wanted:
+            if prop in own:
+                continue
+            found = _inherited(name, prop, seeded, parents)
+            if found is not None:
+                own[prop] = copy.deepcopy(found)
+                added = True
+        if added:
+            seeded[name] = {**seeded[name], "properties": own}
+    return seeded
+
+
+def _inherited(
+    name: str,
+    prop: str,
+    raw: dict[str, dict[str, Any]],
+    parents: Mapping[str, Sequence[str]],
+) -> dict[str, Any] | None:
+    """The nearest ancestor's definition of ``prop``, or None.
+
+    Breadth first, so the closest ancestor wins where a class has more than
+    one, and cycle safe, because a collection is read as given and a chain
+    that loops is a reason to return nothing rather than to recurse forever.
+    """
+    seen = {name}
+    queue = deque(parents.get(name, ()))
+    while queue:
+        above = queue.popleft()
+        if above in seen:
+            continue
+        seen.add(above)
+        found = (raw.get(above, {}).get("properties") or {}).get(prop)
+        if isinstance(found, dict):
+            return found
+        queue.extend(parents.get(above, ()))
+    return None
+
+
+def roots(patch: dict[str, dict[str, Any]] | None = None) -> tuple[str, ...]:
+    """The classes the patch marks as written inside, in its own order."""
+    held = load() if patch is None else patch
+    return tuple(name for name, entry in held.items() if entry.get(WRITTEN_INSIDE))
+
+
+def named(patch: dict[str, dict[str, Any]], keyword: str) -> frozenset[str]:
+    """Property names the patch marks with ``keyword``.
+
+    Read off the patch and not off the schemas, because a renderer holds one
+    property at a time and not the collection it came from. :func:`flagged`
+    answers the same question for a caller that does hold it.
+    """
+    return frozenset(
+        name
+        for entry in patch.values()
+        for name, body in (entry.get("properties") or {}).items()
+        if isinstance(body, dict) and body.get(keyword)
+    )
+
+
+def flagged(raw: dict[str, dict[str, Any]], keyword: str) -> frozenset[str]:
+    """Property names carrying ``keyword`` anywhere in the patched collection.
+
+    Read back off the schemas rather than off the patch, so a property a
+    vendored schema already declares this way counts the same as one the
+    patch adds. The refinement is the schema's, however it got there.
+    """
+    found = {
+        name
+        for schema in raw.values()
+        for name, body in (schema.get("properties") or {}).items()
+        if isinstance(body, dict) and body.get(keyword)
+    }
+    return frozenset(found)

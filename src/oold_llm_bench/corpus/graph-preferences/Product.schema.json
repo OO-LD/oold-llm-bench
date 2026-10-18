@@ -1,0 +1,37 @@
+{
+  "title": "Product",
+  "properties": {
+    "depth": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "height": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "weight": {
+      "x-graph-single": true,
+      "$comment": "Description replaced, not appended: schema.org's own wording invites the error. It offers 'a QuantitativeValue with a unitCode' as the way to state a size, which is the shape of '2 cups', and a clause added after it argues with three lines that already said otherwise.",
+      "description": "What the thing itself weighs. Not the amount of it a procedure requires, which belongs on the relation that requires it."
+    },
+    "width": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "aggregateRating": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "size": {
+      "x-graph-single": true,
+      "$comment": "Description replaced, not appended: schema.org's own wording invites the error. It offers 'a QuantitativeValue with a unitCode' as the way to state a size, which is the shape of '2 cups', and a clause added after it argues with three lines that already said otherwise.",
+      "description": "The standardised size the product is made or sold in, such as XL or 32Wx34L. Not how much of it another entity uses or consumes: an amount a procedure needs belongs on the relation that needs it."
+    },
+    "hasMeasurement": {
+      "description": "A named characteristic of the item measured, such as its density, its gauge or its inseam. Say which characteristic it is. A bare amount with no characteristic named is not a measurement of the item, and an amount of the item that something else uses belongs on the relation that uses it.",
+      "$comment": "Description replaced, not appended: schema.org's own wording invites the error. It offers 'a QuantitativeValue with a unitCode' as the way to state a size, which is the shape of '2 cups', and a clause added after it argues with three lines that already said otherwise."
+    }
+  },
+  "description": "A thing offered for sale: an article, a package, a device, a service. Its weight, its size and its price are facts about the thing offered, not about how much of it anything uses. A quantity of a material is not a product; the package it is sold in is.",
+  "$comment": "Description replaced: what separates a product from a material is that a product is offered. Left unsaid, a recipe's ingredients were typed Product and the recipe's own amounts went into size, weight and hasMeasurement, where they read as facts about the ingredient."
+}

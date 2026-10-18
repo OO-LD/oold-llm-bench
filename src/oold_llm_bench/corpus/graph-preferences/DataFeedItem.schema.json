@@ -1,0 +1,5 @@
+{
+  "title": "DataFeedItem",
+  "$comment": "Written inside: a list is not a thing, it is an arrangement of things, and its member types are stated dynamically through aggregateElement, which a statically typed pipeline cannot read. What gets published is a MusicPlaylist, a CreativeWork, not a bare ItemList.",
+  "x-graph-written-inside": true
+}
