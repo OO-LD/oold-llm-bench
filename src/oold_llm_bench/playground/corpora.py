@@ -45,6 +45,7 @@ from oold_llm_bench.tasks.models import (
     Source,
     Split,
     TaskRecord,
+    Variant,
 )
 
 __all__ = [
@@ -99,11 +100,8 @@ _DEMO_MEMBERS = (
     "Organization",
     "Place",
     "HowTo",
-    "Recipe",
-    "HowToStep",
     "Product",
     "Substance",
-    "CreativeWork",
     "Event",
     "Occupation",
     "Offer",
@@ -112,6 +110,22 @@ _DEMO_MEMBERS = (
 
 Filtered rather than asserted, because a caller may have loaded a subset and
 a set naming a class that is not there would refuse to build at all.
+
+`HowTo` and not `Recipe`, though a recipe is what the documents are.
+:func:`~oold_llm_bench.corpus.schemaorg.embedded_for` renders declared
+embeddings only, by `own_nested`, because inheritance turns 159 declarations
+into 309 and a class described by the addresses an ancestor admits is
+described by its ancestor. `supply` is declared on `HowTo`, so `Recipe`
+inherits it and its branch carries no such property: offered both, a model
+picks `Recipe`, which reads better, and the relation it then needs is not
+there. The supply corpus draws `HowTo` for the same reason.
+
+`CreativeWork` is left out on the same argument from the other end. It is the
+ancestor that declares none of this and fits everything, and offered beside
+`HowTo` it took the procedure: a recipe came back typed `CreativeWork` with
+four entities and no edges, because nothing it declares could hold one. A set
+offering a relation and the relation-less class above it is offering the
+model a way to decline the relation.
 """
 
 CORPORA = ("schemaorg", "wiki-measurements", "wikidata-schemaorg", "linked-articles", "sequence")
@@ -446,25 +460,62 @@ def paste_task(
                 content_hash=_hash(document),
             ),
             "notes": "pasted into the playground; the expectation is a placeholder and is never scored",
-            **_naming(reference, catalogue),
+            **_naming(_over_the_catalogue(corpus, catalogue), reference, catalogue),
         }
     )
 
 
-def _naming(reference: TaskRecord, catalogue: tuple[str, ...]) -> dict[str, object]:
-    """The task fields that carry :data:`NAME_SLOT` into every offered class."""
+def _over_the_catalogue(corpus: SchemaCorpus, catalogue: tuple[str, ...]) -> dict[str, object]:
+    """The answer shape built for every offered class, not for a drawn pair.
+
+    What a reference draw produces is the shape *that draw* needed: literal
+    slots for the classes it visited, links only between the two entities it
+    linked, and no embedded object at all. The document is then swapped in
+    underneath it. For a pasted recipe that meant `supply` appeared nowhere in
+    a 56,000-character schema, so no arm could express the relation and the
+    graph came back as entities with no edges, whichever arm was chosen.
+
+    So the shape is built from the offered classes directly, the way a corpus
+    that measures a relation builds it: links on, objects embedded two deep,
+    and the ranges and parents that let a link be pinned to the plan. The
+    draw is still what names the catalogue and writes its prose.
+    """
+    offered = [cls for cls in corpus.classes if cls.name in set(catalogue)]
+    if not offered:
+        return {}
+    return {
+        "answer_schema": so.answer_schema(
+            offered, Variant.NATIVE, with_links=True, embed_nested=2, targets=corpus.classes
+        ),
+        "branches": so.branches_for(offered, Variant.NATIVE, with_links=True, embed_nested=2, targets=corpus.classes),
+        "property_ranges": so.ranges_of(offered, corpus.classes) or None,
+        "class_parents": {cls.name: list(cls.parents) for cls in corpus.classes},
+        "property_text": so.described_properties(offered, corpus.classes) or None,
+    }
+
+
+def _naming(wide: dict[str, object], reference: TaskRecord, catalogue: tuple[str, ...]) -> dict[str, object]:
+    """The task fields that carry :data:`NAME_SLOT` into every offered class.
+
+    ``wide`` is the shape built over the whole catalogue by
+    :func:`_over_the_catalogue`, and it is what gets the slot. Applied to the
+    reference draw's shape instead, as it was, the wide one was computed and
+    then written over by the narrow one in the same update, so the work was
+    done and discarded: `supply` was built and did not survive the merge.
+    """
     slot = {"type": "string", "description": "The name the document gives this entity."}
-    shape = reference.answer_schema
+    shape = wide.get("answer_schema") or reference.answer_schema
     if shape is not None:
         shape = copy.deepcopy(shape)
         shape["properties"]["entities"]["items"]["properties"].setdefault(NAME_SLOT, slot)
+    held = wide.get("branches") or reference.branches
     branches = None
-    if reference.branches is not None:
-        branches = {name: {NAME_SLOT: dict(slot), **copy.deepcopy(props)} for name, props in reference.branches.items()}
+    if held is not None:
+        branches = {name: {NAME_SLOT: dict(slot), **copy.deepcopy(props)} for name, props in held.items()}
     described = reference.catalogue_text
     if described:
         described = {name: _named_entry(text) for name, text in described.items() if name in set(catalogue)}
-    return {"answer_schema": shape, "branches": branches, "catalogue_text": described}
+    return {**wide, "answer_schema": shape, "branches": branches, "catalogue_text": described}
 
 
 def _named_entry(text: str) -> str:

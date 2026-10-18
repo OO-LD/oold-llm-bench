@@ -3835,7 +3835,7 @@ def _task_from(
         embedded_ranges=embedded_ranges_of(offered) or None,
         value_objects=_value_objects_in(catalogue, classes, variant),
         class_parents=lineage,
-        property_ranges=_ranges_of(offered, classes) or None,
+        property_ranges=ranges_of(offered, classes) or None,
     )
 
 
@@ -3857,7 +3857,7 @@ def _value_objects_in(
     return [identifier for identifier in catalogue if by_identifier.get(identifier) in names]
 
 
-def _ranges_of(offered: list[SchemaClass], targets: list[SchemaClass] | None = None) -> dict[str, list[str]]:
+def ranges_of(offered: list[SchemaClass], targets: list[SchemaClass] | None = None) -> dict[str, list[str]]:
     """Which classes each link property may point at, over the offered set.
 
     Ranges outside the offered classes are kept. A plan cannot contain an
@@ -3890,10 +3890,49 @@ def _ranges_of(offered: list[SchemaClass], targets: list[SchemaClass] | None = N
     return {name: sorted(values) for name, values in sorted(ranges.items())}
 
 
+def described_properties(offered: list[SchemaClass], classes: list[SchemaClass]) -> dict[str, str]:
+    """Each property's own description, over the classes a task offers.
+
+    Taken from the offered classes and the objects they write, because a
+    nested property is chosen by the same step and on the same evidence as a
+    top-level one.
+
+    Here rather than in one corpus, because what a task tells the property
+    step a name means is not a property of the corpus that drew it: a pasted
+    document offered the same classes has to be told the same things, and a
+    second copy of this walk drifted from the first the moment either moved.
+    """
+    by_name = {cls.name: cls for cls in classes}
+    found: dict[str, str] = {}
+
+    def walk(name: str, under: str, seen: frozenset[str]) -> None:
+        held = by_name.get(name)
+        if held is None or name in seen:
+            return
+        for item in (*held.slots, *held.links, *held.nested):
+            path = f"{under}.{item.name}" if under else item.name
+            if item.description:
+                # Keyed by path as well as by name. One class's wording for a
+                # property is not another's: `ListItem.item` means an entry in
+                # a list and `HowToSupply.item` means the thing a procedure
+                # consumes, and a map keyed by name alone kept whichever was
+                # walked last. The bare name stays as the fallback for a path
+                # nothing describes.
+                found.setdefault(path, item.description)
+                found.setdefault(item.name, item.description)
+        for item in held.nested:
+            for inner in item.ranges:
+                walk(inner, f"{under}.{item.name}" if under else item.name, seen | {name})
+
+    for cls in offered:
+        walk(cls.name, "", frozenset())
+    return found
+
+
 def embedded_ranges_of(offered: list[SchemaClass]) -> dict[str, list[str]]:
     """Which classes each object-valued property may hold, over the offered set.
 
-    What :func:`_ranges_of` says for a link, said for an embedding. The two
+    What :func:`ranges_of` says for a link, said for an embedding. The two
     are kept apart because they are only both true under the condition that
     offers the object: with no object slot in the schema, ``address`` is a
     text slot, and a range declared for it would have the agent rewrite it

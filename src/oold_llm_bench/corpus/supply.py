@@ -36,10 +36,11 @@ from typing import Any
 from oold_llm_bench.corpus.schemaorg import (
     SchemaClass,
     Variant,
-    _ranges_of,
     answer_schema,
     branches_for,
     class_identifier,
+    described_properties,
+    ranges_of,
     render_class,
 )
 from oold_llm_bench.grading.triples import Reference, reify
@@ -406,40 +407,6 @@ def expected_of(drawn: Supplied) -> list[ExpectedInstance]:
     ]
 
 
-def _described(offered: list[SchemaClass], classes: list[SchemaClass]) -> dict[str, str]:
-    """Each property's own description, over the classes a task offers.
-
-    Taken from the offered classes and the objects they write, because a
-    nested property is chosen by the same step and on the same evidence as a
-    top-level one.
-    """
-    by_name = {cls.name: cls for cls in classes}
-    found: dict[str, str] = {}
-
-    def walk(name: str, under: str, seen: frozenset[str]) -> None:
-        held = by_name.get(name)
-        if held is None or name in seen:
-            return
-        for item in (*held.slots, *held.links, *held.nested):
-            path = f"{under}.{item.name}" if under else item.name
-            if item.description:
-                # Keyed by path as well as by name. One class's wording for a
-                # property is not another's: `ListItem.item` means an entry in
-                # a list and `HowToSupply.item` means the thing a procedure
-                # consumes, and a map keyed by name alone kept whichever was
-                # walked last. The bare name stays as the fallback for a path
-                # nothing describes.
-                found.setdefault(path, item.description)
-                found.setdefault(item.name, item.description)
-        for item in held.nested:
-            for inner in item.ranges:
-                walk(inner, f"{under}.{item.name}" if under else item.name, seen | {name})
-
-    for cls in offered:
-        walk(cls.name, "", frozenset())
-    return found
-
-
 def task_of(
     drawn: Supplied,
     classes: list[SchemaClass],
@@ -491,7 +458,7 @@ def task_of(
         # with nothing to say one reaches the ingredients and the other does
         # too, and the fill grammar pins neither to a planned key. The corpus
         # built to measure a link did not say what the link ranges over.
-        property_ranges=_ranges_of(offered, classes) or None,
+        property_ranges=ranges_of(offered, classes) or None,
         # And the hierarchy the ranges are read against. `item` ranges over
         # `Thing`, the ingredients are `Product`, and without the chain the
         # link reads `points at nothing in this plan` on the one page where
@@ -502,7 +469,7 @@ def task_of(
         # the offer reads `size (nested: QuantitativeValue)` beside
         # `supply.requiredQuantity.value (number)`, and every word written to
         # tell the two apart is invisible.
-        property_text=_described(offered, classes) or None,
+        property_text=described_properties(offered, classes) or None,
         notes=f"corpus=supply,items={len(drawn.items)}",
     )
 

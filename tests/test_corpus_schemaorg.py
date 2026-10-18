@@ -2289,10 +2289,10 @@ class TestAnEmbeddedObjectCanNameWhatItPointsAt:
         """A slot the pipeline cannot pin is a free string, and the entity it
         names is outside the plan. The class declaring it is never offered as
         an answer, so the offered set alone does not reach it."""
-        from oold_llm_bench.corpus.schemaorg import _ranges_of
+        from oold_llm_bench.corpus.schemaorg import ranges_of
 
         holder = SchemaClass(name="HowTo", slots=(), nested=(self.HOLDER,))
-        assert _ranges_of([holder], [holder, self.SUPPLY, self.PRODUCT])["item"] == ["Product"]
+        assert ranges_of([holder], [holder, self.SUPPLY, self.PRODUCT])["item"] == ["Product"]
 
 
 class TestHowDeepAnEmbeddingGoes:
