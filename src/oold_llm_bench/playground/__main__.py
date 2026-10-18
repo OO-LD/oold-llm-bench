@@ -1,6 +1,6 @@
 """Launching the playground.
 
-``python -m oold_llm_bench.playground [--schemas DIR] [--port N]``
+``python -m oold_llm_bench.playground [--schemas DIR] [--port N] [--zen]``
 """
 
 from __future__ import annotations
@@ -42,6 +42,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--catalogue-size", type=int, default=25)
     parser.add_argument("--env", type=Path, default=None, help="a dotenv file, default one in the working directory")
     parser.add_argument("--no-show", action="store_true", help="do not open a browser")
+    parser.add_argument(
+        "--zen",
+        action="store_true",
+        help="start every session showing only the chat, the graph and the status line; ?zen=0 overrides it",
+    )
     args = parser.parse_args(argv)
 
     _credentials(args.env)
@@ -53,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
             schemas=args.schemas,
             port=args.port,
             show=not args.no_show,
+            zen=args.zen,
             options=Options(
                 orchestration=args.orchestration,
                 arm=args.arm,

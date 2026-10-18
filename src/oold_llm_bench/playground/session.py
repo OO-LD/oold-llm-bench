@@ -35,8 +35,10 @@ if TYPE_CHECKING:
 __all__ = [
     "ARM_ORDER",
     "ORCHESTRATIONS",
+    "STEP_CALLS",
     "Options",
     "Outcome",
+    "RunProgress",
     "arm_names",
     "build_cell",
     "model_names",
@@ -226,18 +228,90 @@ class Outcome:
         return ", ".join(parts)
 
 
-def run_once(cell: Cell, client: ChatClient, *, attempts: int = 1) -> Outcome:
+STEP_CALLS: dict[str, tuple[str, ...]] = {"multi_step": ("detect", "properties", "extract")}
+"""What an orchestration calls, in the order it calls them.
+
+The names are the agent's own: they are the labels it hands
+:meth:`oold.agent.client.CallLog.timed`, and the cost read-out already prints
+them, so a second vocabulary here would put two words on screen for one step.
+The first of the three is ``detect`` and not ``identify``, which is what the
+method that asks it is called.
+
+Only the one orchestration. The other three label their calls the same way,
+but a sequence written down here is a claim about an order this package does
+not decide, and the one pipeline whose progress a reader cannot guess from the
+picture is the one that makes three calls before drawing anything.
+"""
+
+
+class RunProgress:
+    """Which step a run is on, read off the call log the run is writing into.
+
+    The agent labels every call it makes and that label is the only name
+    either package has for a step. The log is made inside
+    :meth:`oold.agent.extraction.ExtractionAgent.run` and handed down as an
+    argument, so the only way to see it from outside is to catch it going
+    past: the first thing a multi-step run does is ask which classes each
+    entity could be, and it hands the log to that step. The entry it hands it
+    to is private, so a release that renames it leaves the status line saying
+    ``running`` and nothing else rather than failing the run.
+
+    A call is recorded when it returns and not when it is made, which is why
+    the step reported is the first one the log holds nothing for and not the
+    last one it holds something for. Reading the log the other way round names
+    the step that has just finished while the next one is already waiting on a
+    model, which is the one reading a progress line must not give.
+    """
+
+    def __init__(self) -> None:
+        self.steps: tuple[str, ...] = ()
+        self._log: Any = None
+
+    def watch(self, orchestration: str, agent: Any) -> None:
+        """Take the step order from the condition and the log from the agent."""
+        steps = STEP_CALLS.get(orchestration, ())
+        select = getattr(agent, "_select", None)
+        if not steps or select is None:
+            return
+        self.steps = steps
+
+        def observed(request: Any, log: Any, **named: Any) -> Any:
+            self._log = log
+            return select(request, log, **named)
+
+        agent._select = observed
+
+    def step(self) -> str:
+        """The step that has not reported a call yet, or nothing where none is named."""
+        if not self.steps:
+            return ""
+        reported = {call.step for call in self._log} if self._log is not None else set()
+        return next((name for name in self.steps if name not in reported), self.steps[-1])
+
+
+def run_once(
+    cell: Cell,
+    client: ChatClient,
+    *,
+    attempts: int = 1,
+    progress: RunProgress | None = None,
+) -> Outcome:
     """Run one cell against one client and reduce what came back.
 
     A failure is returned rather than raised. A playground that dies on a
     provider error loses the graph that was already on screen, and the error
     is usually the more interesting of the two.
+
+    ``progress`` is shown the agent before it runs, so a caller on another
+    thread can ask which step the run is on while it is still running.
     """
     outcome = Outcome(cell=cell, declared_schema=cell.task.answer_schema)
     try:
         request = build_request(cell)
         outcome.sent_schema = request.schema
         agent = build_agent(cell, client, attempts=attempts)
+        if progress is not None:
+            progress.watch(cell.condition.orchestration, agent)
         outcome.result = agent.run(request)
     except Exception as exc:
         outcome.error = f"{type(exc).__name__}: {exc}"

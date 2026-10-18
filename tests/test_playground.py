@@ -2108,3 +2108,230 @@ class TestReplayAnswersTheShapeItWasAsked:
         """The key is the id, so a reference has something to point at and
         the answer that drops ids would drop every edge with them."""
         assert len(self._run("multi_step").links) == len(self._run("segmented").links) == 1
+
+
+def finished_call(step: str):
+    """One call the agent has recorded, in the shape its log records it."""
+    from oold.agent.client import Call, TokenUsage
+
+    return Call(step=step, model="a-model", usage=TokenUsage(), elapsed_s=0.0)
+
+
+class SelectingAgent:
+    """An agent with the one entry a run's call log is handed down through."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    def _select(self, request, log, *, step="select", insist=False):
+        self.asked.append(step)
+        return {}, ""
+
+
+@needs_schemaorg
+class TestZenMode:
+    """A view for a demo, and the condition it still runs under.
+
+    Zen takes every control and every read-out off the screen and leaves the
+    chat, the picture, Clear graph and the status line. What it must not take
+    away is the widgets: `current_options`, `effective_options`, `extract` and
+    `fold` read them as they stand rather than a stored copy, so a control
+    dropped from the layout would be one the next submission can no longer
+    read, and the same document would run differently in the two views.
+    """
+
+    @pytest.fixture
+    def playground(self):
+        pytest.importorskip("panel")
+        pytest.importorskip("panelini")
+        from oold_llm_bench.playground.app import Playground
+
+        return Playground(load_schemaorg(), task_count=2)
+
+    def test_a_session_starts_in_normal_mode(self, playground):
+        """The default every other test in this file and the end-to-end ones
+        are written against."""
+        assert playground.zen_toggle.value is False
+        assert playground.controls.visible is True
+        assert playground.tabs.visible is True
+        assert playground.condition_pane.visible is True
+
+    def test_zen_hides_the_controls_the_read_outs_and_the_condition(self, playground):
+        playground.zen_toggle.value = True
+        assert playground.controls.visible is False
+        assert playground.tabs.visible is False
+        assert playground.condition_pane.visible is False
+
+    def test_zen_keeps_the_chat_the_graph_clear_graph_and_the_status(self, playground):
+        playground.zen_toggle.value = True
+        kept = (playground.chat, playground.vis, playground.reset_button, playground.status_pane)
+        assert all(part.visible for part in kept)
+
+    def test_the_toggle_is_reachable_from_inside_zen(self, playground):
+        """A demo that could not leave the mode would have to be reloaded."""
+        playground.zen_toggle.value = True
+        assert playground.zen_toggle.visible is True
+
+    def test_the_toggle_round_trips(self, playground):
+        playground.zen_toggle.value = True
+        playground.zen_toggle.value = False
+        assert playground.controls.visible is True
+        assert playground.tabs.visible is True
+        assert playground.condition_pane.visible is True
+
+    def test_the_condition_is_the_same_one_in_both_views(self, playground):
+        chosen = playground.current_options()
+        playground.zen_toggle.value = True
+        assert playground.current_options() == chosen
+        assert playground.effective_options() == playground.effective_options()
+        assert playground.chosen_sets() == (ALL_CLASSES,)
+
+    def test_a_hidden_control_still_decides_what_runs(self, playground):
+        """The point of hiding rather than removing, in one assertion."""
+        playground.zen_toggle.value = True
+        playground.auto_merge_toggle.value = False
+        playground.fold(Outcome(cell=None, graph=build_graph(triples(("e1", "name", "x")))))
+        assert playground.state.auto_merge_exact_match is False
+
+    def test_a_read_out_hidden_with_the_tabs_is_still_written(self, playground):
+        playground.zen_toggle.value = True
+        playground.fold(Outcome(cell=None, graph=build_graph(triples(("e1", "name", "Alice")))))
+        assert "name: Alice" in playground._documents_html()
+
+    def test_a_session_can_be_built_in_zen_mode(self, playground):
+        from oold_llm_bench.playground.app import Playground
+
+        started = Playground(load_schemaorg(), task_count=2, zen=True)
+        assert started.zen_toggle.value is True
+        assert started.controls.visible is False
+        assert started.tabs.visible is False
+
+
+class TestZenFromTheUrl:
+    """`?zen=1` on the address, read where `pn.serve` builds the session."""
+
+    @pytest.fixture
+    def located(self, monkeypatch):
+        pytest.importorskip("panel")
+        import panel as pn
+        from panel.io.location import Location
+
+        def place(search: str) -> None:
+            monkeypatch.setattr(pn.state, "_location", Location(search=search))
+
+        return place
+
+    def test_no_session_leaves_the_default_standing(self):
+        pytest.importorskip("panel")
+        from oold_llm_bench.playground.app import zen_requested
+
+        assert zen_requested() is False
+        assert zen_requested(True) is True
+
+    def test_the_parameter_turns_it_on(self, located):
+        from oold_llm_bench.playground.app import zen_requested
+
+        located("?zen=1")
+        assert zen_requested() is True
+
+    def test_the_parameter_turns_it_off_again(self, located):
+        """A server started for a demo is still opened to set a condition up."""
+        from oold_llm_bench.playground.app import zen_requested
+
+        located("?zen=0")
+        assert zen_requested(True) is False
+        located("?zen=false")
+        assert zen_requested(True) is False
+
+    def test_another_parameter_decides_nothing(self, located):
+        from oold_llm_bench.playground.app import zen_requested
+
+        located("?task=wds-1")
+        assert zen_requested() is False
+        assert zen_requested(True) is True
+
+
+class TestTheStepARunIsOn:
+    """The status line under an orchestration that calls more than once.
+
+    The step names are the agent's own, read off the call log the run writes
+    into. The log records a call when it returns, so the step being run is the
+    first one the log holds nothing for; reading it the other way round names
+    the step that has just finished while the next one is already waiting on a
+    model.
+    """
+
+    def test_nothing_is_named_before_a_run(self):
+        from oold_llm_bench.playground.session import RunProgress
+
+        assert RunProgress().step() == ""
+
+    def test_an_orchestration_with_no_declared_steps_names_none(self):
+        from oold_llm_bench.playground.session import RunProgress
+
+        progress = RunProgress()
+        progress.watch("segmented", SelectingAgent())
+        assert progress.step() == ""
+
+    def test_an_agent_the_log_cannot_be_caught_at_names_none(self):
+        """A renamed entry costs the status line and never the run."""
+        from oold_llm_bench.playground.session import RunProgress
+
+        progress = RunProgress()
+        progress.watch("multi_step", object())
+        assert progress.step() == ""
+
+    def test_the_first_step_is_named_before_a_call_has_landed(self):
+        from oold_llm_bench.playground.session import RunProgress
+
+        progress = RunProgress()
+        progress.watch("multi_step", SelectingAgent())
+        assert progress.step() == "detect"
+
+    def test_the_step_moves_on_as_each_one_reports(self):
+        from oold.agent.client import CallLog
+
+        from oold_llm_bench.playground.session import RunProgress
+
+        progress, agent, log = RunProgress(), SelectingAgent(), CallLog()
+        progress.watch("multi_step", agent)
+        agent._select("request", log, step="detect")
+        assert agent.asked == ["detect"], "the observed entry no longer reaches the agent's own"
+        assert progress.step() == "detect"
+
+        log.append(finished_call("detect"))
+        assert progress.step() == "properties"
+        log.append(finished_call("properties"))
+        log.append(finished_call("properties"))
+        assert progress.step() == "extract"
+        log.append(finished_call("extract"))
+        assert progress.step() == "extract"
+
+    @needs_schemaorg
+    def test_it_reads_the_log_the_run_is_writing_into(self):
+        """The same object the result carries, caught while the run holds it."""
+        from oold_llm_bench.playground.replay import ReplayClient
+        from oold_llm_bench.playground.session import STEP_CALLS, RunProgress
+
+        task = schemaorg_tasks(load_schemaorg(), count=1, seed=1)[0]
+        cell = build_cell(task, Options(orchestration="multi_step", catalogue_size=None))
+        progress = RunProgress()
+        outcome = run_once(cell, ReplayClient(task), progress=progress)
+
+        assert outcome.error is None
+        assert progress._log is outcome.result.calls
+        assert progress.steps == STEP_CALLS["multi_step"]
+        assert {call.step for call in outcome.result.calls} == set(STEP_CALLS["multi_step"])
+
+    @needs_schemaorg
+    def test_the_status_line_carries_the_step_beside_the_status(self):
+        pytest.importorskip("panel")
+        pytest.importorskip("panelini")
+        from oold_llm_bench.playground.app import Playground
+
+        playground = Playground(load_schemaorg(), task_count=2)
+        assert 'data-step=""' in playground._status_html("running", "")
+        published = playground._status_html("running", "", "properties")
+        assert 'data-status="running"' in published
+        assert 'data-step="properties"' in published
+        assert "running properties" in published

@@ -56,6 +56,7 @@ from oold_llm_bench.playground.session import (
     ORCHESTRATIONS,
     Options,
     Outcome,
+    RunProgress,
     arm_names,
     build_cell,
     model_names,
@@ -66,7 +67,7 @@ from oold_llm_bench.tasks.models import TaskRecord
 if TYPE_CHECKING:
     from oold.agent.client import ChatClient
 
-__all__ = ["Playground", "build_app", "serve"]
+__all__ = ["Playground", "build_app", "serve", "zen_requested"]
 
 REPLAY = "replay (offline)"
 PROVIDER = "provider (calls the model)"
@@ -86,6 +87,15 @@ STATE_STYLE = "display:block;white-space:pre;overflow:auto;max-height:190px;font
 Inline because the interface ships no stylesheet: every other read-out is
 plain HTML with a class on it for the tests, and one rule in a file of its own
 would be a second place to look for the look of one element.
+"""
+
+PROGRESS_MS = 300
+"""How often the status line asks the run which step it is on.
+
+Fast enough that a step is on screen for most of the time it runs and slow
+enough that a document held open all afternoon is not redrawing the one
+element four times a second. The question is a set lookup over a list in
+memory, so the cost is the republish and not the asking.
 """
 
 
@@ -133,6 +143,7 @@ class Playground:
         options: Options | None = None,
         client_for: Any = None,
         task_count: int = 12,
+        zen: bool = False,
     ) -> None:
         import panel as pn
 
@@ -158,10 +169,10 @@ class Playground:
         asked, so a reader can scroll back through it after the turn that made
         a call is no longer the current one.
         """
-        self._build_widgets()
+        self._build_widgets(zen=zen_requested(zen))
         self._load_tasks()
 
-    def _build_widgets(self) -> None:
+    def _build_widgets(self, *, zen: bool = False) -> None:
         pn = self.pn
         from panelini.panels.visnetwork import VisNetwork
 
@@ -215,7 +226,12 @@ class Playground:
         self.task_choice = pn.widgets.Select(name="Task", options=[], css_classes=["pg-task"])
         self.load_button = pn.widgets.Button(name="Load task", button_type="primary", css_classes=["pg-load"])
         self.reset_button = pn.widgets.Button(name="Clear graph", css_classes=["pg-reset"])
+        # Beside the chat and not with the other buttons, because zen mode
+        # hides that column whole and this is the one control a demo still
+        # reaches for once the condition is settled.
+        self.zen_toggle = pn.widgets.Checkbox(name="Zen mode", value=zen, css_classes=["pg-zen"])
         self.corpus_choice.param.watch(lambda event: self._load_tasks(), "value")
+        self.zen_toggle.param.watch(lambda event: self._apply_zen(), "value")
         self.load_button.on_click(self._on_load)
         self.reset_button.on_click(self._on_reset)
 
@@ -278,7 +294,51 @@ class Playground:
             ("Corpus", self.corpus_pane),
             sizing_mode="stretch_width",
         )
+        # Composed here and not in `layout`, because zen mode hides this
+        # column and a column that only exists once the interface has been
+        # assembled cannot be hidden from the constructor, which is where a
+        # URL asking for the mode is read.
+        self.controls = pn.Column(
+            pn.pane.Markdown("### Condition"),
+            self.orchestration,
+            self.arm,
+            self.model,
+            self.catalogue_choice,
+            self.shortlist_k,
+            self.client_choice,
+            self.judge_choice,
+            self.show_classes,
+            self.auto_merge_toggle,
+            self.embed_nested_toggle,
+            self.condition_pane,
+            pn.layout.Divider(),
+            pn.pane.Markdown("### Document"),
+            self.corpus_choice,
+            self.task_choice,
+            self.load_button,
+            width=300,
+        )
+        self._apply_zen()
         self._render_readouts()
+
+    def _apply_zen(self) -> None:
+        """Leave a demo the chat, the graph, Clear graph and the status line.
+
+        Hidden and never unbuilt. Every read-out of the condition reads the
+        widgets as they stand rather than a stored copy, so a control taken
+        out of the layout to tidy the view would be a control the next
+        submission can no longer read, and the same document would run
+        differently in the two views. `visible` keeps the widget in the
+        document and out of the picture.
+
+        The condition pane is named even though it sits inside the column
+        being hidden, because what it is is a read-out and not a control, and
+        the rule a reader needs is that the read-outs go with the controls.
+        """
+        shown = not bool(self.zen_toggle.value)
+        self.controls.visible = shown
+        self.tabs.visible = shown
+        self.condition_pane.visible = shown
 
     def _set_label(self, name: str) -> str:
         return f"{name} ({len(self.sets[name])})"
@@ -378,7 +438,13 @@ class Playground:
         wrong; with two, the second one submits and never hears back.
         """
         self.status_pane.object = self._status_html("running", "")
-        outcome = await asyncio.to_thread(self.extract, contents)
+        progress = RunProgress()
+        polling = self._poll_progress(progress)
+        try:
+            outcome = await asyncio.to_thread(self.extract, contents, progress)
+        finally:
+            if polling is not None:
+                polling.stop()
         # Folding goes off the loop as well, because deciding that two
         # entities are one may call a model, and a call made on the loop
         # freezes every session the server is holding.
@@ -401,17 +467,42 @@ class Playground:
         self.render(diff)
         return self._message_for(outcome, diff)
 
+    def _poll_progress(self, progress: RunProgress) -> Any:
+        """Republish the status while the run is off the loop, or do nothing.
+
+        A periodic callback and not a thread of its own: it runs on the loop,
+        where Panel can resolve which document the status pane belongs to,
+        which is the same reason the run itself is not on the loop. A
+        Playground driven without a server has no loop to put one on, and
+        there the status stays at ``running`` rather than the submission
+        failing over a progress line.
+        """
+
+        def tick() -> None:
+            step = progress.step()
+            if step:
+                self.status_pane.object = self._status_html("running", "", step)
+
+        try:
+            return self.pn.state.add_periodic_callback(tick, period=PROGRESS_MS)
+        except Exception:
+            return None
+
     def run(self, document: str) -> Outcome:
         """Extract and fold the result in, for a caller with no event loop."""
         outcome = self.extract(document)
         self.apply(outcome)
         return outcome
 
-    def extract(self, document: str) -> Outcome:
+    def extract(self, document: str, progress: RunProgress | None = None) -> Outcome:
         """Run one document under the current choices. Touches no widget.
 
         A provider failure is returned on the outcome rather than raised, so
         the interface can show it beside the graph that is already on screen.
+
+        ``progress`` is passed on to the run and never read here: this method
+        is the half that runs off the event loop, and the status line is a
+        widget.
         """
         if not document.strip() and self.loaded is None:
             return Outcome(cell=None, error="no document: type or paste something, or load a corpus task")
@@ -420,7 +511,7 @@ class Playground:
         cell = build_cell(task, options)
         try:
             client = self.client_for(cell, task, self.client_choice.value)
-            outcome = run_once(cell, client, attempts=options.attempts)
+            outcome = run_once(cell, client, attempts=options.attempts, progress=progress)
         except Exception as exc:
             return Outcome(cell=cell, error=f"{type(exc).__name__}: {exc}")
 
@@ -700,35 +791,37 @@ class Playground:
             f"auto-merge exact match {auto_merge}</div>"
         )
 
-    def _status_html(self, status: str, detail: str) -> str:
+    def _status_html(self, status: str, detail: str, step: str = "") -> str:
+        """Where the run is, and under a multi-call orchestration which step.
+
+        The step is an attribute of its own rather than part of the status. A
+        reader waits for ``loaded``, ``done`` or ``error`` and an orchestration
+        is free to grow a step, so folding one into the other would make every
+        waiter learn the pipeline to keep waiting.
+
+        The step is named the way the agent names it in its own call log, so
+        the word here and the row in the cost table are the same step under
+        the same name.
+        """
+        running = f"{status} {step}" if step else status
         return (
-            f'<div data-testid="run-status" data-status="{html.escape(status)}">'
-            f"<b>{html.escape(status)}</b> {html.escape(detail)}</div>"
+            f'<div data-testid="run-status" data-status="{html.escape(status)}" '
+            f'data-step="{html.escape(step)}">'
+            f"<b>{html.escape(running)}</b> {html.escape(detail)}</div>"
         )
 
     def layout(self) -> Any:
         pn = self.pn
-        controls = pn.Column(
-            pn.pane.Markdown("### Condition"),
-            self.orchestration,
-            self.arm,
-            self.model,
-            self.catalogue_choice,
-            self.shortlist_k,
-            self.client_choice,
-            self.judge_choice,
-            self.show_classes,
-            self.auto_merge_toggle,
-            self.embed_nested_toggle,
-            self.condition_pane,
-            pn.layout.Divider(),
-            pn.pane.Markdown("### Document"),
-            self.corpus_choice,
-            self.task_choice,
-            pn.Row(self.load_button, self.reset_button),
-            width=300,
+        # Clear graph and the zen switch sit under the chat, which is the one
+        # part of the interface both views keep. In the column with the other
+        # buttons they would be hidden by the mode they exist to leave.
+        left = pn.Column(
+            self.chat,
+            pn.Row(self.reset_button, self.zen_toggle, sizing_mode="stretch_width", height=46),
+            self.status_pane,
+            sizing_mode="stretch_both",
+            min_width=380,
         )
-        left = pn.Column(self.chat, self.status_pane, sizing_mode="stretch_both", min_width=380)
         right = pn.Column(
             pn.pane.Markdown("### Extracted graph"),
             pn.Column(self.vis, css_classes=["pg-graph"], sizing_mode="stretch_both", min_height=420),
@@ -739,7 +832,7 @@ class Playground:
             sizing_mode="stretch_both",
             min_width=460,
         )
-        return pn.Row(controls, left, right, sizing_mode="stretch_both")
+        return pn.Row(self.controls, left, right, sizing_mode="stretch_both")
 
     def view(self) -> Any:
         """The whole interface, ready to be served.
@@ -754,6 +847,29 @@ class Playground:
         app = Panelini(title="oold-llm-bench playground", sidebar_enabled=False)
         app.main_set(objects=[self.layout()])
         return app
+
+
+def zen_requested(default: bool = False) -> bool:
+    """Whether the URL that opened this session asked for zen mode.
+
+    Read in the constructor, which is where it can be read. ``pn.serve``
+    builds one Playground per session inside that session's document, and
+    ``pn.state.location`` is built from the request that opened it, so the
+    query string is already there and no round trip to the browser is waited
+    on. Outside a session there is no location at all, which is what leaves a
+    Playground built in a test in whatever mode its caller asked for.
+
+    ``?zen=0`` and ``?zen=false`` switch it off again. Panel parses the value
+    rather than handing over the string, so the test is the parsed truth and
+    not the characters; a reader who can turn the mode on from the address
+    bar expects to turn it off there too.
+    """
+    import panel as pn
+
+    params = getattr(pn.state.location, "query_params", None) or {}
+    if "zen" not in params:
+        return default
+    return bool(params["zen"])
 
 
 def _profile(name: str) -> Any:
@@ -782,6 +898,7 @@ def build_app(
     options: Options | None = None,
     client_for: Any = None,
     task_count: int = 12,
+    zen: bool = False,
 ) -> Playground:
     """Read the schema collection and assemble the interface."""
     return Playground(
@@ -789,6 +906,7 @@ def build_app(
         options=options,
         client_for=client_for,
         task_count=task_count,
+        zen=zen,
     )
 
 
@@ -801,6 +919,7 @@ def serve(
     address: str = "localhost",
     threaded: bool = False,
     task_count: int = 12,
+    zen: bool = False,
 ) -> Any:
     """Run the interface on a local server.
 
@@ -813,6 +932,10 @@ def serve(
     is how a particular entity a caller wants on screen (a sequence's own
     steps, or a linked article whose target is also worth loading on its own)
     gets to be a choice in the dropdown rather than a day's draw away from it.
+
+    ``zen`` is the mode a session starts in where its URL says nothing. The
+    query parameter decides per tab, so a server started for a demo can still
+    be opened on ``?zen=0`` to set the condition up before anyone watches.
     """
     import panel as pn
 
@@ -822,7 +945,7 @@ def serve(
     # slow for no gain: the collection is frozen and nothing writes to it.
     corpus = load_schemaorg(schemas)
     return pn.serve(
-        lambda: Playground(corpus, options=options, task_count=task_count).view(),
+        lambda: Playground(corpus, options=options, task_count=task_count, zen=zen).view(),
         port=port,
         show=show,
         address=address,
