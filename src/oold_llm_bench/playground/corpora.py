@@ -33,6 +33,7 @@ import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from oold_llm_bench.corpus import schemaorg as so
 from oold_llm_bench.corpus.provenance import CorpusDigest, corpus_digest
@@ -465,7 +466,7 @@ def paste_task(
     )
 
 
-def _over_the_catalogue(corpus: SchemaCorpus, catalogue: tuple[str, ...]) -> dict[str, object]:
+def _over_the_catalogue(corpus: SchemaCorpus, catalogue: tuple[str, ...]) -> dict[str, Any]:
     """The answer shape built for every offered class, not for a drawn pair.
 
     What a reference draw produces is the shape *that draw* needed: literal
@@ -494,7 +495,7 @@ def _over_the_catalogue(corpus: SchemaCorpus, catalogue: tuple[str, ...]) -> dic
     }
 
 
-def _naming(wide: dict[str, object], reference: TaskRecord, catalogue: tuple[str, ...]) -> dict[str, object]:
+def _naming(wide: dict[str, Any], reference: TaskRecord, catalogue: tuple[str, ...]) -> dict[str, Any]:
     """The task fields that carry :data:`NAME_SLOT` into every offered class.
 
     ``wide`` is the shape built over the whole catalogue by
