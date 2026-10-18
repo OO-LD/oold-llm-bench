@@ -2207,6 +2207,63 @@ class TestZenMode:
         assert started.tabs.visible is False
 
 
+class TestWhatZenDefaultsTo:
+    """The choices a hidden control carries, which nothing on screen states.
+
+    Three of them differ from normal mode, and a wrong one here is wrong with
+    no widget showing it. Pinned for that reason: the mode is a demonstration,
+    and a demonstration that answers from a recording, never asks whether two
+    entities are one, and runs an orchestration with no steps to report is not
+    demonstrating the thing.
+    """
+
+    def _started(self, **kwargs):
+        pytest.importorskip("panel")
+        pytest.importorskip("panelini")
+        from oold_llm_bench.playground.app import Playground
+
+        return Playground(load_schemaorg(), task_count=2, **kwargs)
+
+    def test_zen_calls_the_model(self):
+        from oold_llm_bench.playground.app import PROVIDER, REPLAY
+
+        assert self._started(zen=True).client_choice.value == PROVIDER
+        assert self._started().client_choice.value == REPLAY
+
+    def test_zen_asks_a_judge_and_normal_mode_does_not(self):
+        from oold_llm_bench.playground.app import NO_JUDGE
+
+        started = self._started(zen=True)
+        assert started.judge_choice.value != NO_JUDGE
+        assert started.judge_choice.value == started.options.model
+        assert self._started().judge_choice.value == NO_JUDGE
+
+    def test_the_judge_survives_into_the_condition(self):
+        """`effective_options` drops a judge under replay, so the two have to
+        be set together or the one on screen is not the one that ran."""
+        started = self._started(zen=True)
+        assert started.effective_options().judge_model == started.options.model
+
+    def test_zen_runs_the_orchestration_whose_steps_the_status_names(self):
+        from oold_llm_bench.playground.session import STEP_CALLS
+
+        assert self._started(zen=True).orchestration.value in STEP_CALLS
+        assert self._started().orchestration.value not in STEP_CALLS
+
+    def test_an_orchestration_that_was_asked_for_is_not_replaced(self):
+        from oold_llm_bench.playground.session import Options
+
+        asked = Options(orchestration="single_shot")
+        assert self._started(zen=True, options=asked).orchestration.value == "single_shot"
+
+    def test_a_judge_that_was_asked_for_is_not_replaced(self):
+        from oold_llm_bench.playground.session import Options, model_names
+
+        named = next(name for name in model_names() if name != Options().model)
+        started = self._started(zen=True, options=Options(judge_model=named))
+        assert started.judge_choice.value == named
+
+
 class TestZenFromTheUrl:
     """`?zen=1` on the address, read where `pn.serve` builds the session."""
 

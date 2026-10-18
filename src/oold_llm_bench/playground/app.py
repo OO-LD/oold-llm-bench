@@ -176,10 +176,27 @@ class Playground:
         pn = self.pn
         from panelini.panels.visnetwork import VisNetwork
 
+        # Zen is a demonstration, and the choices a demonstration needs are
+        # not the ones a reader comparing arms needs. Three of them differ,
+        # and all three are hidden, so a default that is wrong here is wrong
+        # with nothing on screen to say so.
+        #
+        # The client calls the model, because a graph drawn from a recorded
+        # answer is a picture of a past run. The judge is asked, because
+        # whether two entities are one is the question the second turn of a
+        # conversation raises and the only answer offline is "no". And the
+        # orchestration is the whole pipeline, because the status line names
+        # the step it is on and `segmented` has no steps to name.
+        #
+        # An explicit `--orchestration` still wins: only the dataclass default
+        # is replaced, so a caller who asked for one gets it.
+        chosen = self.options.orchestration
+        if zen and chosen == _default_orchestration():
+            chosen = "multi_step"
         self.orchestration = pn.widgets.Select(
             name="Orchestration",
             options=list(ORCHESTRATIONS),
-            value=self.options.orchestration,
+            value=chosen,
             css_classes=["pg-orchestration"],
         )
         self.arm = pn.widgets.Select(name="Arm", options=list(arm_names()), value=self.options.arm)
@@ -200,12 +217,19 @@ class Playground:
         )
         self.shortlist_k = pn.widgets.IntInput(name="Shortlist k", value=self.options.shortlist_k, start=1, end=10)
         self.client_choice = pn.widgets.Select(
-            name="Client", options=[REPLAY, PROVIDER], value=REPLAY, css_classes=["pg-client"]
+            name="Client",
+            options=[REPLAY, PROVIDER],
+            value=PROVIDER if zen else REPLAY,
+            css_classes=["pg-client"],
         )
         self.judge_choice = pn.widgets.Select(
             name="Identity judge",
             options=[NO_JUDGE, *model_names()],
-            value=self.options.judge_model or NO_JUDGE,
+            # The extraction model, where zen asked for a judge and the
+            # options named none: one configured provider then serves both,
+            # and a demonstration that needs a second key is a demonstration
+            # that does not start.
+            value=self.options.judge_model or (self.options.model if zen else NO_JUDGE),
             css_classes=["pg-judge"],
         )
         self.show_classes = pn.widgets.Checkbox(name="Draw class nodes", value=False)
@@ -847,6 +871,19 @@ class Playground:
         app = Panelini(title="oold-llm-bench playground", sidebar_enabled=False)
         app.main_set(objects=[self.layout()])
         return app
+
+
+def _default_orchestration() -> str:
+    """What ``Options`` declares, so an explicit choice can be told from none.
+
+    Zen replaces the orchestration only where nobody asked for one. Comparing
+    against the dataclass default is the only way to see that from here: the
+    widget is handed a value and cannot tell a caller's `segmented` from the
+    one it would have had anyway.
+    """
+    from dataclasses import fields
+
+    return str(next(field for field in fields(Options) if field.name == "orchestration").default)
 
 
 def zen_requested(default: bool = False) -> bool:
