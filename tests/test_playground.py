@@ -2244,6 +2244,25 @@ class TestWhatZenDefaultsTo:
         started = self._started(zen=True)
         assert started.effective_options().judge_model == started.options.model
 
+    def test_the_default_arm_can_express_a_relation(self):
+        """The flat arm enumerates every property into one object, so an
+        object-valued property has nowhere to put the object and a procedure
+        and what it consumes came back as entities with no edges."""
+        from oold_llm_bench.runner.arms import UNION_ENFORCED_ARM
+
+        assert self._started(zen=True).arm.value == UNION_ENFORCED_ARM
+        assert self._started().arm.value != UNION_ENFORCED_ARM
+
+    def test_the_union_arms_are_in_the_picker(self):
+        """They are put in the registry by a call, not by an import, and the
+        playground never made it."""
+        from oold_llm_bench.playground.session import arm_names
+        from oold_llm_bench.runner.arms import UNION_BLIND_ARM, UNION_ENFORCED_ARM
+
+        offered = arm_names()
+        assert UNION_ENFORCED_ARM in offered
+        assert UNION_BLIND_ARM in offered
+
     def test_zen_runs_the_orchestration_whose_steps_the_status_names(self):
         from oold_llm_bench.playground.session import STEP_CALLS
 

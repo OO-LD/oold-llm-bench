@@ -25,6 +25,7 @@ from oold_llm_bench.grading.triples import TripleSet
 from oold_llm_bench.playground.corpora import ALL_CLASSES, is_scoreable
 from oold_llm_bench.playground.graph import Graph, build_graph, links_of
 from oold_llm_bench.runner.adapter import build_agent, build_request
+from oold_llm_bench.runner.arms import UNION_ENFORCED_ARM, register_union_arms
 from oold_llm_bench.runner.config import Cell, Condition
 from oold_llm_bench.runner.execute import read_answer
 from oold_llm_bench.tasks.models import TaskRecord
@@ -53,8 +54,9 @@ offering it would be offering a choice that raises.
 """
 
 ARM_ORDER = (
-    "schema-dump-catalog-flat-enforced",
+    UNION_ENFORCED_ARM,
     "catalog-flat-enforced",
+    "schema-dump-catalog-flat-enforced",
     "schema-dump-catalog-enforced",
     "schema-dump-catalog-not-enforced-gated",
     "schema-dump-catalog-flat-enforced-grounded",
@@ -72,9 +74,18 @@ are easier to read off a picture than off a table.
 
 
 def arm_names() -> tuple[str, ...]:
-    """Every arm, preferred order first, then whatever else is declared."""
+    """Every arm, preferred order first, then whatever else is declared.
+
+    The union arms are registered here rather than assumed. They are added to
+    the library's registry by a call and not by an import, so a playground
+    that never made it offered a picker the union arms were missing from and
+    a default naming one would have failed to resolve.
+    """
     from oold.agent.enforcement import ARMS
 
+    from oold_llm_bench.runner.arms import register_union_arms
+
+    register_union_arms()
     known = [name for name in ARM_ORDER if name in ARMS]
     return tuple(known + sorted(set(ARMS) - set(known)))
 
@@ -99,7 +110,15 @@ class Options:
     outside it. 589 recorded cells answered outside an enum their arm had
     pinned, and one recipe filled an array-valued `recipeIngredient` with
     seventeen ids where the enum offered four. A view built to show what
-    enforcement does should enforce."""
+    enforcement does should enforce.
+
+    Flat and not the union, which is the arm that can express a relation, and
+    deliberately. A union constraint needs one branch per offered class and
+    refuses the request outright where the task carries none, so it cannot be
+    the default for every task this interface can load. Zen mode takes it,
+    because a pasted document is built with branches and a demonstration whose
+    graph has no edges is demonstrating nothing. See
+    :data:`~oold_llm_bench.playground.app.DEMO_ARM`."""
     model: str = "claude-haiku-4-5"
     shortlist_k: int = 3
     catalogue_set: tuple[str, ...] = (ALL_CLASSES,)
@@ -307,6 +326,11 @@ def run_once(
     """
     outcome = Outcome(cell=cell, declared_schema=cell.task.answer_schema)
     try:
+        # Before the agent, because the arm is resolved out of the registry
+        # and a union arm is put there by a call. A caller that built a cell
+        # without going through `arm_names` would otherwise get a KeyError
+        # naming an arm the interface had just offered it.
+        register_union_arms()
         request = build_request(cell)
         outcome.sent_schema = request.schema
         agent = build_agent(cell, client, attempts=attempts)

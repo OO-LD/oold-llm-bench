@@ -63,6 +63,7 @@ from oold_llm_bench.playground.session import (
     model_names,
     run_once,
 )
+from oold_llm_bench.runner.arms import UNION_ENFORCED_ARM
 from oold_llm_bench.tasks.models import TaskRecord
 
 if TYPE_CHECKING:
@@ -105,6 +106,27 @@ the wrong control for that: the named sets are. So the two defaults meet at a
 request no provider will take, and the honest way out is to keep every class
 on offer and stop describing them, rather than to drop classes the document
 may be about.
+"""
+
+DEMO_ARM = UNION_ENFORCED_ARM
+"""The arm zen mode runs, which is the one that can express a relation.
+
+The flat form enumerates every property of every offered class into a single
+object, so a value belongs to no class in particular and an object-valued
+property has nowhere to put its object. Asked for a procedure and the things
+it consumes, it answered four entities and no edges at all. The union gives
+each class its own branch, which is what `supply -> HowToSupply{item,
+requiredQuantity}` needs in order to exist, and it is the arm every graph
+figure in this repository was measured under.
+
+Zen and not everywhere: a union constraint needs one branch per offered class
+and refuses the request where the task carries none, which several of the
+corpora this interface can load do.
+
+What it gives up: the union arms are registered from
+`schema-dump-catalog-enforced` and not from its `-strict` twin, so the decode
+constraint is a hint rather than a grammar. There is no strict union arm to
+pick instead, and making one changes a registry the benchmark shares.
 """
 
 DEMO_SETS = (DEMO_CLASSES,)
@@ -226,7 +248,8 @@ class Playground:
             value=chosen,
             css_classes=["pg-orchestration"],
         )
-        self.arm = pn.widgets.Select(name="Arm", options=list(arm_names()), value=self.options.arm)
+        arm = DEMO_ARM if zen and self.options.arm == _default_arm() else self.options.arm
+        self.arm = pn.widgets.Select(name="Arm", options=list(arm_names()), value=arm)
         self.model = pn.widgets.Select(
             name="Model", options=list(model_names()), value=self.options.model, css_classes=["pg-model"]
         )
@@ -923,6 +946,13 @@ class Playground:
         app = Panelini(title="oold-llm-bench playground", sidebar_enabled=False)
         app.main_set(objects=[self.layout()])
         return app
+
+
+def _default_arm() -> str:
+    """What ``Options`` declares, so an explicit choice can be told from none."""
+    from dataclasses import fields
+
+    return str(next(field for field in fields(Options) if field.name == "arm").default)
 
 
 def _default_orchestration() -> str:
