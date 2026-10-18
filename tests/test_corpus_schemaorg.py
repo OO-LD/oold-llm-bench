@@ -3159,6 +3159,63 @@ class TestThePreferenceIsAPatch:
         assert named(held, MANY) == COLLECTION_LINKS
         assert named(held, SINGLE) == SINGLE_NESTED
 
+    def _profiles(self, tmp_path):
+        source = tmp_path / "schemas"
+        source.mkdir()
+        write_corpus(source)
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        stated = tmp_path / "stated"
+        stated.mkdir()
+        (stated / "QuantitativeValue.schema.json").write_text(
+            json.dumps({"title": "QuantitativeValue", "x-graph-written-inside": True}),
+            encoding="utf-8",
+        )
+        (stated / "SingleFamilyResidence.schema.json").write_text(
+            json.dumps({"title": "SingleFamilyResidence", "properties": {"numberOfRooms": {"x-graph-single": True}}}),
+            encoding="utf-8",
+        )
+        return source, empty, stated
+
+    def test_a_second_profile_is_read_instead_of_the_shipped_one(self, tmp_path):
+        """What `patches=` is for, and what it silently did not do.
+
+        The cardinality and the entity boundary were module constants read at
+        render time, so a load under another profile produced classes from
+        that profile and schemas from the shipped one. Two profiles could not
+        be compared in one process, which is the only reason to have the
+        parameter at all.
+        """
+        source, empty, stated = self._profiles(tmp_path)
+        loose = {cls.name: cls for cls in load_classes(source, patches=(empty,))}
+        held = {cls.name: cls for cls in load_classes(source, patches=(stated,))}
+
+        assert not loose["QuantitativeValue"].written_inside
+        assert held["QuantitativeValue"].written_inside
+
+        def rooms(loaded):
+            return next(item for item in loaded["SingleFamilyResidence"].nested if item.name == "numberOfRooms")
+
+        assert not rooms(loose).single
+        assert rooms(held).single
+
+    def test_the_two_profiles_render_different_schemas(self, tmp_path):
+        """The half the parameter did not reach: the answer shape itself."""
+        source, empty, stated = self._profiles(tmp_path)
+        loose = {cls.name: cls for cls in load_classes(source, patches=(empty,))}
+        held = {cls.name: cls for cls in load_classes(source, patches=(stated,))}
+
+        def rendered(loaded):
+            item = next(i for i in loaded["SingleFamilyResidence"].nested if i.name == "numberOfRooms")
+            return nested_schema(item, list(loaded.values()), Variant.NATIVE, 6, 1, None)
+
+        assert rendered(loose)["type"] == "array"
+        assert rendered(held)["type"] == "object"
+
+    def test_a_profile_that_names_no_roots_leaves_every_class_standalone(self, tmp_path):
+        source, empty, _ = self._profiles(tmp_path)
+        assert not any(cls.written_inside for cls in load_classes(source, patches=(empty,)))
+
     def test_every_refinement_says_why(self):
         """A published patch that states a preference without its reason is
         a preference nobody can review."""

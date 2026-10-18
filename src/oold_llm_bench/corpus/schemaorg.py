@@ -492,6 +492,13 @@ class Slot:
     description: str = ""
     inherited: bool = False
     """Whether the class declares this slot or takes it from an ancestor."""
+    single: bool = False
+    """Whether the slot takes one value rather than an array of them.
+
+    Stamped at load from the profile that was loaded, not read from a module
+    constant at render time. Two profiles disagree about which properties are
+    functional, and a renderer reaching for a global answers with whichever
+    profile was imported first, which makes comparing two of them impossible."""
 
 
 @dataclass(frozen=True)
@@ -512,6 +519,10 @@ class Link:
     pairs a document could be built from."""
     description: str = ""
     inherited: bool = False
+    many: bool = False
+    """Whether the link holds a collection on purpose, as a list's members do.
+
+    Stamped at load, for the reason :attr:`Slot.single` gives."""
 
 
 @dataclass(frozen=True)
@@ -540,6 +551,10 @@ class Nested:
     admits half of what it admits."""
     description: str = ""
     inherited: bool = False
+    single: bool = False
+    """Whether the property takes one object, as a measurement of its holder does.
+
+    Stamped at load, for the reason :attr:`Slot.single` gives."""
 
 
 @dataclass(frozen=True)
@@ -595,6 +610,13 @@ class SchemaClass:
     label: str = ""
     description: str = ""
     iri: str = ""
+    written_inside: bool = False
+    """Whether the class is only ever an object inside another, never an entity.
+
+    Stamped at load from the profile's roots and everything descending from
+    them, for the reason :attr:`Slot.single` gives. A reader downstream asks
+    the class rather than recomputing the subtree against a module constant,
+    which is what made the parameter to :func:`load_classes` a half-measure."""
 
     @property
     def parent(self) -> str | None:
@@ -1193,28 +1215,43 @@ def load_classes(
         links = {name: _declared_links(schema, raw, datatypes) for name, schema in raw.items()}
         nested = {name: _declared_nested(schema, raw, datatypes) for name, schema in raw.items()}
 
-    links, nested = _inline_blacklisted(links, nested, nested_classes(parents))
+    single = preferences.named(held, preferences.SINGLE)
+    many = preferences.named(held, preferences.MANY)
+    inside = nested_classes(parents, preferences.roots(held))
+    links, nested = _inline_blacklisted(links, nested, inside)
 
     return [
         SchemaClass(
             name=name,
-            slots=_effective(name, parents, slots, absent=gone),
-            links=_effective(name, parents, links, absent=gone),
-            nested=_effective(name, parents, nested, absent=gone),
+            slots=tuple(
+                replace(slot, single=slot.name in single) for slot in _effective(name, parents, slots, absent=gone)
+            ),
+            links=tuple(
+                replace(link, many=link.name in many) for link in _effective(name, parents, links, absent=gone)
+            ),
+            nested=tuple(
+                replace(item, single=item.name in single) for item in _effective(name, parents, nested, absent=gone)
+            ),
             parents=parents.get(name, ()),
             required=tuple(schema.get("required") or ()),
             label=(schema.get("title") or name).strip(),
             description=(schema.get("description") or "").strip(),
             iri=str(schema.get("x-oold-iri") or ""),
+            written_inside=name in inside,
         )
         for name, schema in raw.items()
         if name not in datatypes
     ]
 
 
-def nested_classes(parents: Mapping[str, tuple[str, ...]]) -> frozenset[str]:
-    """Every class :data:`NESTED_ROOTS` reaches, the roots included."""
-    return _descendants_of(NESTED_ROOTS, parents)
+def nested_classes(parents: Mapping[str, tuple[str, ...]], roots: tuple[str, ...] = NESTED_ROOTS) -> frozenset[str]:
+    """Every class ``roots`` reaches, the roots included.
+
+    ``roots`` defaults to the shipped profile's, so a caller holding only a
+    parent map keeps working. A caller that loaded another profile passes its
+    roots, because the answer is the profile's and not the module's.
+    """
+    return _descendants_of(roots, parents)
 
 
 def _inline_blacklisted(
@@ -1440,8 +1477,7 @@ def linked_classes(classes: list[SchemaClass]) -> list[SchemaClass]:
     makes a class declare it, which is a statement about the vocabulary and
     not about what a document can be.
     """
-    inside = nested_classes({cls.name: cls.parents for cls in classes})
-    return [cls for cls in classes if cls.name not in inside and resolvable_links(cls, classes)]
+    return [cls for cls in classes if not cls.written_inside and resolvable_links(cls, classes)]
 
 
 def value_object_classes(classes: list[SchemaClass], pool: list[SchemaClass] | None = None) -> tuple[str, ...]:
@@ -3144,7 +3180,7 @@ def slot_schema(slot: Slot, variant: Variant) -> dict[str, Any]:
     # was filed as the second element of the supply's amount:
     # `{"unitText": ["bag", "g"], "value": [1, 750]}`, one node doing the work
     # of two and the second node never written.
-    return one if slot.name in SINGLE_NESTED else {"type": "array", "items": one}
+    return one if slot.single else {"type": "array", "items": one}
 
 
 def link_schema(link: Link | None = None, *, single: bool = False) -> dict[str, Any]:
@@ -3329,7 +3365,7 @@ def nested_schema(
             for link in offerable_links(target, answerable_names(names, targets))[0]:
                 properties.setdefault(
                     property_identifier(link.name, variant),
-                    link_schema(link, single=link.name not in COLLECTION_LINKS),
+                    link_schema(link, single=not link.many),
                 )
         if depth > 1:
             for inner in target.nested:
@@ -3342,7 +3378,7 @@ def nested_schema(
     # One object and not an array of one, for the reason :func:`link_schema`
     # gives: an amount arrived split across two objects, one carrying the
     # number and the other the unit, under a cap that permitted only one.
-    return held if item.name in SINGLE_NESTED else {"type": "array", "items": held}
+    return held if item.single else {"type": "array", "items": held}
 
 
 def embedded_for(
@@ -3470,7 +3506,7 @@ def catalogue_closure(classes: list[SchemaClass], leaves: Collection[str], link_
     # Never a class of its own. A nested class reaches a document inside the
     # property that holds it, so offering it to the step that chooses classes
     # would plan an entity with nowhere to live.
-    standalone = {name for name in by_name if name not in nested_classes({c.name: c.parents for c in classes})}
+    standalone = {name for name, cls in by_name.items() if not cls.written_inside}
     by_name = {name: cls for name, cls in by_name.items() if name in standalone}
     kept = {name for name in leaves if name in by_name}
     for _ in range(link_depth):
