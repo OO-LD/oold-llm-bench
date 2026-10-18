@@ -79,6 +79,19 @@ the object is the unit that repeats. A list's members are the case where many
 is the meaning rather than a collapse of it.
 """
 
+SUPPRESSED = "x-graph-suppressed"
+"""Set on a class, naming the properties it does not carry.
+
+The one thing a patch states that a patched collection cannot. :rfc:`7396`
+says a property is gone by setting it to ``null``, and a merged document has
+no ``null`` left to read: a removed member and one that was never there look
+the same. Deleting it from the class is not enough either, since schema.org
+puts inheritance in an ``allOf`` reference and the ancestor still declares it.
+
+So a profile written back out as a collection carries the removals as a list
+the loader reads, and a stored catalogue means what the patched one meant.
+"""
+
 
 def load(directories: Sequence[Path] | None = None) -> dict[str, dict[str, Any]]:
     """The patch, keyed by the class each file refines.
@@ -104,6 +117,155 @@ def _declared() -> tuple[Path, ...]:
     if not chosen:
         return (PREFERENCES,)
     return tuple(Path(part) for part in chosen.split(os.pathsep) if part)
+
+
+RULES = "_rules"
+"""Subdirectory holding rules, which name the classes they apply to.
+
+A per-class file states a preference about one class. Most of what the profile
+asserts is not about one class: a reified relation has no name whichever class
+it is, and a measurement's `value` is functional wherever it is declared.
+Written out per class, the same claim becomes several files that no reader can
+tell apart from several claims, and a class the vocabulary adds later is
+silently left out of a rule nobody wrote down.
+"""
+
+RULE_SUFFIX = ".rules.json"
+
+
+def rules(directories: Sequence[Path] | None = None) -> tuple[dict[str, Any], ...]:
+    """The rules, in the order the directories and then the files name them.
+
+    Order is the precedence: a later rule layers over an earlier one, and an
+    explicit per-class file layers over every rule, so the most specific
+    statement about a class is the one that holds.
+    """
+    found: list[dict[str, Any]] = []
+    for directory in directories if directories is not None else _declared():
+        inside = directory / RULES
+        if not inside.is_dir():
+            continue
+        for path in sorted(inside.glob(f"*{RULE_SUFFIX}")):
+            body = json.loads(path.read_text(encoding="utf-8"))
+            found += body if isinstance(body, list) else [body]
+    return tuple(found)
+
+
+def expand(
+    stated: Sequence[dict[str, Any]],
+    raw: Mapping[str, dict[str, Any]],
+    parents: Mapping[str, Sequence[str]],
+) -> dict[str, dict[str, Any]]:
+    """Rules, resolved against one collection, as a patch keyed by class.
+
+    The result is exactly what :func:`load` returns, so nothing downstream
+    learns that rules exist: :func:`merge`, :func:`suppressed`, :func:`_seed`
+    and :func:`apply` take the same dict either way.
+
+    Resolved against the collection and not against a list written by hand,
+    which is the point: a class added to the vocabulary falls under the rules
+    that describe it without anyone editing the profile.
+    """
+    found: dict[str, dict[str, Any]] = {}
+    for rule in stated:
+        body = rule.get("patch")
+        if not isinstance(body, dict):
+            continue
+        for name in _selected(rule.get("select") or {}, raw, parents):
+            found[name] = _combine(found.get(name), body)
+    return found
+
+
+def _selected(
+    select: Mapping[str, Any],
+    raw: Mapping[str, dict[str, Any]],
+    parents: Mapping[str, Sequence[str]],
+) -> list[str]:
+    """The classes one rule's selector names, in the collection's order.
+
+    Three selectors, which is what the per-class files already assert between
+    them. ``below`` is a subtree, inclusive, which is the shape the
+    written-inside roots are. ``declaring`` is every class that holds the
+    property, whether it declares it or takes it from an ancestor, which is
+    the shape a statement about a property has. ``classes`` is the escape
+    hatch for a claim that really is about a list of classes.
+
+    A rule naming several is their intersection, so "every process class that
+    holds `material`" is sayable.
+    """
+    chosen = set(raw)
+    if "classes" in select:
+        chosen &= {str(name) for name in select["classes"] or ()}
+    if "below" in select:
+        chosen &= _below(str(select["below"]), raw, parents)
+    if "declaring" in select:
+        chosen &= _declaring(str(select["declaring"]), raw, parents)
+    return [name for name in raw if name in chosen]
+
+
+def _below(root: str, raw: Mapping[str, dict[str, Any]], parents: Mapping[str, Sequence[str]]) -> set[str]:
+    """``root`` and every class descending from it."""
+    found = {root} if root in raw else set()
+    growing = True
+    while growing:
+        growing = False
+        for name in raw:
+            if name not in found and found.intersection(parents.get(name) or ()):
+                found.add(name)
+                growing = True
+    return found
+
+
+def _declaring(prop: str, raw: Mapping[str, dict[str, Any]], parents: Mapping[str, Sequence[str]]) -> set[str]:
+    """Every class holding the property, declared or inherited.
+
+    Inherited counts, because a refinement is about what a class carries and
+    not about which ancestor wrote it down. :func:`_seed` is what makes the
+    patch land: it copies the ancestor's member down before the merge, so the
+    refinement has a property to refine rather than a stub.
+    """
+    declares = {name for name, schema in raw.items() if prop in (schema.get("properties") or {})}
+    return {name for name in raw if declares.intersection(_ancestry(name, parents))}
+
+
+def _ancestry(name: str, parents: Mapping[str, Sequence[str]]) -> set[str]:
+    """``name`` and every class above it, breadth first with a seen set."""
+    found = {name}
+    queue = deque(parents.get(name) or ())
+    while queue:
+        above = queue.popleft()
+        if above in found:
+            continue
+        found.add(above)
+        queue.extend(parents.get(above) or ())
+    return found
+
+
+def resolve(
+    raw: Mapping[str, dict[str, Any]],
+    parents: Mapping[str, Sequence[str]],
+    directories: Sequence[Path] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """The whole profile against one collection: rules, then the class files.
+
+    The one place the two halves are put together. Read apart, a caller sees
+    whichever half it happened to ask for, and a claim moved from five files
+    into one rule stops being visible to it without anything failing.
+    """
+    return layer(expand(rules(directories), raw, parents), load(directories))
+
+
+def layer(under: dict[str, dict[str, Any]], over: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Two patches, the second stated over the first, class by class.
+
+    What puts an explicit per-class file above every rule that reached the
+    same class. The same layering :func:`load` does between directories, named
+    so a caller can say which side is the more specific one.
+    """
+    found = dict(under)
+    for name, entry in over.items():
+        found[name] = _combine(found.get(name), entry)
+    return found
 
 
 def _combine(base: Any, over: Any) -> Any:
@@ -166,6 +328,49 @@ def suppressed(patch: dict[str, dict[str, Any]]) -> dict[str, frozenset[str]]:
         if gone:
             found[name] = gone
     return found
+
+
+def stated_suppressions(raw: Mapping[str, dict[str, Any]]) -> dict[str, frozenset[str]]:
+    """Per class, the properties the collection itself says it does not carry.
+
+    The reading half of :data:`SUPPRESSED`. A collection written out by
+    :func:`serialize` carries its removals this way, so loading it with no
+    patch reaches the same classes as loading the source with one.
+    """
+    found: dict[str, frozenset[str]] = {}
+    for name, schema in raw.items():
+        gone = schema.get(SUPPRESSED) if isinstance(schema, dict) else None
+        if isinstance(gone, (list, tuple)) and gone:
+            found[name] = frozenset(str(prop) for prop in gone)
+    return found
+
+
+def serialize(
+    raw: dict[str, dict[str, Any]],
+    patch: dict[str, dict[str, Any]] | None = None,
+    parents: Mapping[str, Sequence[str]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """The patched collection, as a collection: one schema per class again.
+
+    :func:`apply` with the removals written down. Two things do not survive
+    being merged and have to be stated in the result:
+
+    - a class refining a property it inherits ends up declaring it, because
+      :func:`_seed` copies the ancestor's member down before merging. The
+      output is denormalised against the source by construction, so a round
+      trip is equal on the classes a loader resolves and not on the files.
+    - a removal becomes :data:`SUPPRESSED`, for the reason that keyword gives.
+
+    What makes the profile a reference rather than a build step: the result
+    is an OO-LD collection like the one it came from, and a consumer needs no
+    patch and no knowledge that one existed.
+    """
+    patched = apply(raw, patch, parents)
+    gone = suppressed(patch if patch is not None else load())
+    for name, names in gone.items():
+        if name in patched:
+            patched[name] = {**patched[name], SUPPRESSED: sorted(names)}
+    return patched
 
 
 def declares_a_class(entry: dict[str, Any]) -> bool:
@@ -289,7 +494,18 @@ def named(patch: dict[str, dict[str, Any]], keyword: str) -> frozenset[str]:
     )
 
 
-def flagged(raw: dict[str, dict[str, Any]], keyword: str) -> frozenset[str]:
+def marked(raw: Mapping[str, dict[str, Any]], keyword: str) -> tuple[str, ...]:
+    """Classes carrying ``keyword`` on themselves, in the collection's order.
+
+    The class-level counterpart of :func:`flagged`, and what makes a written
+    collection self-describing: a profile written out by :func:`serialize`
+    carries its roots on the classes, so a loader reading the collection
+    alone reaches the same entity boundary as one reading the patch.
+    """
+    return tuple(name for name, schema in raw.items() if isinstance(schema, dict) and schema.get(keyword))
+
+
+def flagged(raw: Mapping[str, dict[str, Any]], keyword: str) -> frozenset[str]:
     """Property names carrying ``keyword`` anywhere in the patched collection.
 
     Read back off the schemas rather than off the patch, so a property a

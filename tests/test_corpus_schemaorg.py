@@ -2631,9 +2631,18 @@ class TestTheLinksAClassIsOffered:
         # Everything the ancestor declares except what the profile says this
         # class does not carry: a work can be made of something and a planned
         # process cannot, so `material` stops at `CreativeWork`.
-        from oold_llm_bench.corpus.preferences import load, suppressed
+        # Through `resolve` and not `load`: a claim about a kind of class is
+        # stated as a rule, and reading the class files alone would miss it.
+        from oold_llm_bench.corpus.preferences import resolve, suppressed
+        from oold_llm_bench.playground.corpora import schemas_directory
 
-        gone = {name for names in suppressed(load()).values() for name in names}
+        loaded = [json.loads(path.read_text(encoding="utf-8")) for path in schemas_directory().glob("*.schema.json")]
+        raw = {schema["title"]: schema for schema in loaded if schema.get("title")}
+        lineage = {
+            name: tuple(ref.get("$ref", "")[: -len(".schema.json")] for ref in (schema.get("allOf") or []))
+            for name, schema in raw.items()
+        }
+        gone = {name for names in suppressed(resolve(raw, lineage)).values() for name in names}
         inherited = {link.name for link in by["CreativeWork"].own_links} - gone
         assert inherited <= {link.name for link in kept}
 
@@ -3215,6 +3224,225 @@ class TestThePreferenceIsAPatch:
     def test_a_profile_that_names_no_roots_leaves_every_class_standalone(self, tmp_path):
         source, empty, _ = self._profiles(tmp_path)
         assert not any(cls.written_inside for cls in load_classes(source, patches=(empty,)))
+
+    def test_every_rule_says_why_and_how_it_was_reached(self):
+        """A rule applies to classes nobody listed, so its reason is the only
+        thing a reader has. `evidence` separates the refinements that moved a
+        number from the ones that were argued for."""
+        from oold_llm_bench.corpus.preferences import rules
+
+        for rule in rules():
+            assert rule.get("$comment"), rule
+            assert rule.get("evidence") in {"measured", "asserted"}, rule
+            assert rule.get("select"), rule
+            assert isinstance(rule.get("patch"), dict), rule
+
+    RAW: ClassVar[dict[str, dict]] = {
+        "Thing": {"title": "Thing", "properties": {"name": {"type": "array"}}},
+        "CreativeWork": {"title": "CreativeWork", "allOf": [{"$ref": "Thing.schema.json"}], "properties": {}},
+        "HowTo": {
+            "title": "HowTo",
+            "allOf": [{"$ref": "CreativeWork.schema.json"}],
+            "properties": {"supply": {"type": "array"}},
+        },
+        "Recipe": {"title": "Recipe", "allOf": [{"$ref": "HowTo.schema.json"}], "properties": {}},
+        "QuantitativeValue": {"title": "QuantitativeValue", "properties": {"unitText": {"type": "array"}}},
+        "Measured": {"title": "Measured", "allOf": [{"$ref": "QuantitativeValue.schema.json"}], "properties": {}},
+        "Person": {"title": "Person", "allOf": [{"$ref": "Thing.schema.json"}], "properties": {}},
+    }
+    LINEAGE: ClassVar[dict[str, tuple[str, ...]]] = {
+        name: tuple(ref["$ref"][: -len(".schema.json")] for ref in (schema.get("allOf") or []))
+        for name, schema in RAW.items()
+    }
+
+    def test_every_rule_reaches_at_least_one_class(self):
+        """A selector that names nothing is a statement about a vocabulary
+        this profile is not being applied to."""
+        from oold_llm_bench.corpus.preferences import expand, rules
+        from oold_llm_bench.playground.corpora import schemas_directory
+
+        try:
+            directory = schemas_directory()
+        except Exception:
+            pytest.skip("set OOLD_BENCH_SCHEMAS to the generated schema.org module")
+        loaded = [json.loads(path.read_text(encoding="utf-8")) for path in directory.glob("*.schema.json")]
+        full = {schema["title"]: schema for schema in loaded if schema.get("title")}
+        lineage = {
+            name: tuple(ref.get("$ref", "")[: -len(".schema.json")] for ref in (schema.get("allOf") or []))
+            for name, schema in full.items()
+        }
+        for rule in rules():
+            assert expand([rule], full, lineage), rule
+
+    def test_a_rule_and_the_files_it_replaces_merge_the_same(self):
+        """The acceptance condition for stating a preference once.
+
+        A rule selecting the same classes as a set of per-class files has to
+        produce the identical patch, or the move from one to the other is a
+        change of meaning dressed as a tidy-up.
+        """
+        from oold_llm_bench.corpus.preferences import expand
+
+        rule = {"select": {"classes": ["HowTo", "Recipe"]}, "patch": {"properties": {"material": None}}}
+        written = {
+            "HowTo": {"properties": {"material": None}},
+            "Recipe": {"properties": {"material": None}},
+        }
+        assert expand([rule], self.RAW, self.LINEAGE) == written
+
+    def test_below_selects_a_subtree(self):
+        from oold_llm_bench.corpus.preferences import expand
+
+        rule = {"select": {"below": "HowTo"}, "patch": {"x-graph-written-inside": True}}
+        assert set(expand([rule], self.RAW, self.LINEAGE)) == {"HowTo", "Recipe"}
+
+    def test_declaring_selects_every_class_holding_the_property(self):
+        """Inherited counts: a refinement is about what a class carries, not
+        about which ancestor wrote it down."""
+        from oold_llm_bench.corpus.preferences import expand
+
+        rule = {"select": {"declaring": "unitText"}, "patch": {"properties": {"unitText": {"x-graph-single": True}}}}
+        assert set(expand([rule], self.RAW, self.LINEAGE)) == {"QuantitativeValue", "Measured"}
+
+    def test_two_selectors_are_an_intersection(self):
+        from oold_llm_bench.corpus.preferences import expand
+
+        rule = {"select": {"below": "CreativeWork", "declaring": "name"}, "patch": {"x-graph-single": True}}
+        assert set(expand([rule], self.RAW, self.LINEAGE)) == {"CreativeWork", "HowTo", "Recipe"}
+
+    def test_a_per_class_file_outranks_a_rule_that_reached_it(self):
+        from oold_llm_bench.corpus.preferences import expand, layer
+
+        ruled = expand(
+            [{"select": {"below": "HowTo"}, "patch": {"properties": {"supply": {"description": "generic"}}}}],
+            self.RAW,
+            self.LINEAGE,
+        )
+        stated = layer(ruled, {"HowTo": {"properties": {"supply": {"description": "specific"}}}})
+        assert stated["HowTo"]["properties"]["supply"]["description"] == "specific"
+        assert stated["Recipe"]["properties"]["supply"]["description"] == "generic"
+
+    def _written(self, tmp_path):
+        """The fixture collection, patched and written back out as one."""
+        from oold_llm_bench.corpus.preferences import SUFFIX, resolve, serialize
+
+        source = tmp_path / "schemas"
+        source.mkdir()
+        write_corpus(source)
+        profile = tmp_path / "profile"
+        profile.mkdir()
+        (profile / "QuantitativeValue.schema.json").write_text(
+            json.dumps({
+                "title": "QuantitativeValue",
+                "x-graph-written-inside": True,
+                "properties": {"value": {"x-graph-single": True}},
+            }),
+            encoding="utf-8",
+        )
+        (profile / "Residence.schema.json").write_text(
+            json.dumps({"title": "Residence", "properties": {"hasMeasurement": None}}),
+            encoding="utf-8",
+        )
+        loaded = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(source.glob(f"*{SUFFIX}"))]
+        raw = {schema.get("title") or "": schema for schema in loaded if schema.get("title")}
+        lineage = {
+            name: tuple(ref.get("$ref", "")[: -len(SUFFIX)] for ref in (schema.get("allOf") or []))
+            for name, schema in raw.items()
+        }
+        out = tmp_path / "written"
+        out.mkdir()
+        for name, schema in serialize(raw, resolve(raw, lineage, (profile,)), lineage).items():
+            (out / f"{name}{SUFFIX}").write_text(json.dumps(schema, indent=2), encoding="utf-8")
+        return source, profile, out
+
+    def test_the_patched_collection_round_trips_as_a_collection(self, tmp_path):
+        """What makes the profile a reference rather than a build step.
+
+        Equal on what a loader resolves and not on the files: a class refining
+        an inherited property ends up declaring it, so the written collection
+        is denormalised against the source on purpose.
+        """
+        source, profile, out = self._written(tmp_path)
+        patched = {cls.name: cls for cls in load_classes(source, patches=(profile,))}
+        # No profile on the second load. That is the claim: the written
+        # collection carries the preference and needs nothing beside it.
+        empty = tmp_path / "none"
+        empty.mkdir(exist_ok=True)
+        again = {cls.name: cls for cls in load_classes(out, patches=(empty,))}
+
+        assert set(patched) == set(again)
+        for name, cls in patched.items():
+            assert {s.name for s in cls.slots} == {s.name for s in again[name].slots}, name
+            assert {link.name for link in cls.links} == {link.name for link in again[name].links}, name
+            assert {item.name for item in cls.nested} == {item.name for item in again[name].nested}, name
+            assert cls.written_inside == again[name].written_inside, name
+            assert {s.name for s in cls.slots if s.single} == {s.name for s in again[name].slots if s.single}, name
+
+    def test_a_suppressed_property_stays_absent_after_the_round_trip(self, tmp_path):
+        """The case that fails if the removal is not written down.
+
+        A merged document has no `null` left to read, and the ancestor still
+        declares the property, so a collection saying nothing about it hands
+        the property back on the next load.
+        """
+        from oold_llm_bench.corpus.preferences import SUPPRESSED
+
+        source, profile, out = self._written(tmp_path)
+        written = json.loads((out / "Residence.schema.json").read_text(encoding="utf-8"))
+        assert written[SUPPRESSED] == ["hasMeasurement"]
+
+        patched = {cls.name: cls for cls in load_classes(source, patches=(profile,))}
+        # No profile on the second load. That is the claim: the written
+        # collection carries the preference and needs nothing beside it.
+        empty = tmp_path / "none"
+        empty.mkdir(exist_ok=True)
+        again = {cls.name: cls for cls in load_classes(out, patches=(empty,))}
+        for loaded in (patched, again):
+            held = loaded["SingleFamilyResidence"]
+            assert "hasMeasurement" not in {item.name for item in held.nested}
+            assert "hasMeasurement" not in {s.name for s in held.slots}
+
+    @pytest.mark.skipif(
+        not (os.environ.get("OOLD_BENCH_SCHEMAS") and Path(os.environ["OOLD_BENCH_SCHEMAS"]).is_dir()),
+        reason="set OOLD_BENCH_SCHEMAS to the generated schema.org module",
+    )
+    def test_the_shipped_profile_round_trips_over_the_whole_collection(self, tmp_path):
+        """The fixture has seven classes and the artifact has 919.
+
+        What this catches that the fixture cannot: a keyword the shipped
+        profile states on a class the fixture does not hold, and a suppression
+        whose ancestor is several levels up.
+        """
+        from oold_llm_bench.corpus.preferences import SUFFIX, resolve, serialize
+        from oold_llm_bench.playground.corpora import schemas_directory
+
+        source = schemas_directory()
+        loaded = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(source.glob(f"*{SUFFIX}"))]
+        raw = {schema.get("title") or "": schema for schema in loaded if schema.get("title")}
+        lineage = {
+            name: tuple(ref.get("$ref", "")[: -len(SUFFIX)] for ref in (schema.get("allOf") or []))
+            for name, schema in raw.items()
+        }
+        out = tmp_path / "written"
+        out.mkdir()
+        for name, schema in serialize(raw, resolve(raw, lineage), lineage).items():
+            (out / f"{name}{SUFFIX}").write_text(json.dumps(schema, indent=2), encoding="utf-8")
+        empty = tmp_path / "none"
+        empty.mkdir()
+
+        patched = {cls.name: cls for cls in load_classes(source)}
+        again = {cls.name: cls for cls in load_classes(out, patches=(empty,))}
+        assert set(patched) == set(again)
+        for name, cls in patched.items():
+            assert {s.name for s in cls.slots} == {s.name for s in again[name].slots}, name
+            assert {link.name for link in cls.links} == {link.name for link in again[name].links}, name
+            assert {item.name for item in cls.nested} == {item.name for item in again[name].nested}, name
+            assert cls.written_inside == again[name].written_inside, name
+            assert {s.name for s in cls.slots if s.single} == {s.name for s in again[name].slots if s.single}, name
+            assert {i.name for i in cls.nested if i.single} == {i.name for i in again[name].nested if i.single}, name
+            assert {link.name for link in cls.links if link.many} == {
+                link.name for link in again[name].links if link.many
+            }, name
 
     def test_every_refinement_says_why(self):
         """A published patch that states a preference without its reason is

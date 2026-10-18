@@ -13,6 +13,7 @@ the step.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from oold_llm_bench.grading.compare import normalise_text
@@ -137,7 +138,7 @@ def _counts(got: set[str], want: set[str], hierarchy: PropertyHierarchy | None) 
     return hit + forgiven, len(got - want) - len(taken_got), len(want - got) - len(taken_want)
 
 
-def named_in(answer: tuple[str, ...] | dict[str, tuple[str, ...]]) -> tuple[str, ...]:
+def named_in(answer: Sequence[str] | Mapping[str, Sequence[str]]) -> tuple[str, ...]:
     """The names an entity's answer holds, whichever shape it arrived in.
 
     The step answers per candidate class, so one entity's answer is a map from
@@ -149,14 +150,14 @@ def named_in(answer: tuple[str, ...] | dict[str, tuple[str, ...]]) -> tuple[str,
     step filed it under is the class step's question and not this one's, so
     the union is what gets scored.
     """
-    if isinstance(answer, dict):
+    if isinstance(answer, Mapping):
         return tuple(dict.fromkeys(name for names in answer.values() for name in names))
     return tuple(answer)
 
 
 def score_fillable(
     task: TaskRecord,
-    produced: dict[str, tuple[str, ...] | dict[str, tuple[str, ...]]],
+    produced: Mapping[str, Sequence[str] | Mapping[str, Sequence[str]]],
     mentions: dict[str, str] | None = None,
     *,
     expected: dict[str, tuple[str, ...]] | None = None,

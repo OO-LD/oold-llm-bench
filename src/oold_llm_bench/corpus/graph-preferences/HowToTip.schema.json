@@ -1,7 +1,0 @@
-{
-  "title": "HowToTip",
-  "properties": {
-    "material": null
-  },
-  "$comment": "`material` removed, as on HowTo. A step of a procedure is a planned process too, and it descends from CreativeWork rather than from HowTo, so the suppression on HowTo never reached it: the property came back through the step objects nested inside the procedure."
-}

@@ -1,0 +1,14 @@
+[
+  {
+    "$comment": "A planned process is made of nothing. A work can be made of something; a procedure cannot, so saying one is made of flour states a composition that does not exist. What a procedure uses is `supply`, which names the thing and how much of it is needed, so the link is not a shorter way to say the same thing but a different and false one. Stated as a subtree because the step, section, direction and tip classes are planned processes too, and they descend from CreativeWork rather than from HowTo: a suppression written on HowTo alone never reached them, and the property came back through the step objects nested inside the procedure.",
+    "evidence": "measured",
+    "select": {
+      "classes": ["HowTo", "HowToDirection", "HowToSection", "HowToStep", "HowToTip"]
+    },
+    "patch": {
+      "properties": {
+        "material": null
+      }
+    }
+  }
+]

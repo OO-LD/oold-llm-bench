@@ -13,6 +13,7 @@ ones rather than a script somebody kept on their own machine.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -51,6 +52,17 @@ def main(argv: list[str] | None = None) -> int:
     show.add_argument("published", type=Path, help="a *.published.jsonl")
     show.add_argument("--dimensions", default="class,value,unit")
 
+    export = sub.add_parser("export-catalogue", help="write the patched collection back out as an OO-LD catalogue")
+    export.add_argument("--schemas", type=Path, default=None, help="the source collection, default the pinned module")
+    export.add_argument(
+        "--patches",
+        type=Path,
+        nargs="*",
+        default=None,
+        help="profile directories, layered in order; default the shipped one",
+    )
+    export.add_argument("--out", type=Path, required=True, help="a directory to write one schema per class into")
+
     chain = sub.add_parser("chains", help="record one task through one pipeline, as a page")
     chain.add_argument("--model", required=True, help="an id from the model catalogue")
     chain.add_argument("--arm", required=True, help="an arm, or a published condition name")
@@ -85,7 +97,56 @@ def main(argv: list[str] | None = None) -> int:
         "run": _run,
         "report": _report,
         "chains": _chains,
+        "export-catalogue": _export,
     }[args.command](args)
+
+
+def _export(args: argparse.Namespace) -> int:
+    """The patched collection, written out as a collection again.
+
+    So a profile is a reference someone can store and point at, rather than a
+    step every consumer has to rerun with the same two inputs. What comes out
+    loads with no patch and resolves to the same classes.
+    """
+    import hashlib
+
+    from oold_llm_bench.corpus import SCHEMAORG, resolve_module
+    from oold_llm_bench.corpus.preferences import SUFFIX, resolve, serialize
+
+    directory = args.schemas or resolve_module(SCHEMAORG)
+    loaded = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(directory.glob(f"*{SUFFIX}"))]
+    raw = {schema.get("title") or "": schema for schema in loaded if schema.get("title")}
+    lineage = {
+        name: tuple(ref.get("$ref", "")[: -len(SUFFIX)] for ref in (schema.get("allOf") or []))
+        for name, schema in raw.items()
+    }
+    patches = tuple(args.patches) if args.patches else None
+    written = serialize(raw, resolve(raw, lineage, patches), lineage)
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    for name in sorted(written):
+        body = json.dumps(written[name], indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+        (args.out / f"{name}{SUFFIX}").write_text(body, encoding="utf-8")
+        digest.update(body.encode("utf-8"))
+    # The same shape `corpus.provenance` pins a source module with, so a
+    # stored catalogue says which profile produced it and not merely that one
+    # did. A catalogue with no provenance is a catalogue nobody can re-derive.
+    (args.out / "provenance.json").write_text(
+        json.dumps(
+            {
+                "source": str(directory),
+                "patches": [str(path) for path in patches] if patches else "shipped",
+                "files": len(written),
+                "digest": digest.hexdigest(),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    print(f"wrote {len(written)} classes to {args.out}")
+    return 0
 
 
 def _grids(_: argparse.Namespace) -> int:

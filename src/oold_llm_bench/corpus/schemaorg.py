@@ -309,6 +309,13 @@ _MEMBER_POINTER = "#/$defs/member"
 _LITERAL_TYPES = frozenset({"string", "number", "integer", "boolean"})
 
 _PREFERRED = preferences.load()
+"""The shipped profile's per-class files, without its rules.
+
+The three constants below are derived from this, and they are a default for
+callers holding a parent map and nothing else. What a run actually uses is
+stamped onto the classes by :func:`load_classes`, which layers the rules
+under these files and so sees what a rule states as well.
+"""
 
 COLLECTION_LINKS = preferences.named(_PREFERRED, preferences.MANY)
 """The links that hold many on purpose: a list's members.
@@ -1187,11 +1194,17 @@ def load_classes(
     # than a set of constants nothing outside it can read. The chain goes in
     # with it: a class refining a property it inherits has nothing of its own
     # to merge onto until the member it means is resolved.
-    held = _PREFERRED if patches is None else preferences.load(tuple(patches))
+    lineage = {name: _parents_of(schema) for name, schema in raw.items()}
+    # Rules first, per-class files over them: a rule says what holds of a kind
+    # of class and a file says what holds of one, so the file is the more
+    # specific statement and wins where both reach.
+    held = preferences.resolve(raw, lineage, None if patches is None else tuple(patches))
     # Read before the merge: afterwards a member the patch removed and one
-    # that was never there are the same thing.
-    gone = preferences.suppressed(held)
-    raw = preferences.apply(raw, held, {name: _parents_of(schema) for name, schema in raw.items()})
+    # that was never there are the same thing. Beside it, what the collection
+    # itself declares removed, which is how a profile written back out as a
+    # collection states the one thing a merged document cannot.
+    gone = _both(preferences.suppressed(held), preferences.stated_suppressions(raw))
+    raw = preferences.apply(raw, held, lineage)
 
     parents = {name: _parents_of(schema) for name, schema in raw.items()}
     datatypes = _resolve_datatypes(raw)
@@ -1215,9 +1228,14 @@ def load_classes(
         links = {name: _declared_links(schema, raw, datatypes) for name, schema in raw.items()}
         nested = {name: _declared_nested(schema, raw, datatypes) for name, schema in raw.items()}
 
-    single = preferences.named(held, preferences.SINGLE)
-    many = preferences.named(held, preferences.MANY)
-    inside = nested_classes(parents, preferences.roots(held))
+    # Off the patch and off the merged schemas both. A profile written back
+    # out as a collection carries its keywords on the classes and properties
+    # themselves, and a loader reading only the patch would hand a stored
+    # catalogue back with its entity boundary and its cardinality gone.
+    single = preferences.named(held, preferences.SINGLE) | preferences.flagged(raw, preferences.SINGLE)
+    many = preferences.named(held, preferences.MANY) | preferences.flagged(raw, preferences.MANY)
+    stated = preferences.roots(held) + preferences.marked(raw, preferences.WRITTEN_INSIDE)
+    inside = nested_classes(parents, tuple(dict.fromkeys(stated)))
     links, nested = _inline_blacklisted(links, nested, inside)
 
     return [
@@ -1242,6 +1260,11 @@ def load_classes(
         for name, schema in raw.items()
         if name not in datatypes
     ]
+
+
+def _both(patched: dict[str, frozenset[str]], stated: dict[str, frozenset[str]]) -> dict[str, frozenset[str]]:
+    """Two readings of the same claim, unioned per class."""
+    return {name: patched.get(name, frozenset()) | stated.get(name, frozenset()) for name in {**patched, **stated}}
 
 
 def nested_classes(parents: Mapping[str, tuple[str, ...]], roots: tuple[str, ...] = NESTED_ROOTS) -> frozenset[str]:
