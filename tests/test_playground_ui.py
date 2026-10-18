@@ -228,7 +228,10 @@ def _paste(page, text: str) -> None:
 
 def _submit_and_settle(page, blank: str | None) -> dict:
     expected = _turns(page) + 1
-    page.get_by_role("button", name="Send").click()
+    # The first Send and not the only one: the question chat beside the
+    # document chat has one of its own, and an inactive tab is still in the
+    # document. The document chat is the first tab, so it is the first button.
+    page.get_by_role("button", name="Send").first.click()
     # Selectors and not a page function: Panel renders each pane into its own
     # shadow root, which `document.querySelector` does not reach and a
     # Playwright selector does.
@@ -522,6 +525,19 @@ class TestZenMode:
         # controls again would be a view nobody could leave.
         assert page.locator(ZEN).first.is_visible()
 
+    def test_zen_keeps_the_question_chat_beside_the_document_chat(self, opened, page):
+        """The read-outs go and this stays. What the nine tabs answer is how
+        one answer compares with another; a question put to the graph is
+        about the one on screen, which is what a demonstration is showing."""
+        _zen(page, True)
+        assert page.locator(".pg-ask").first.is_visible()
+        page.locator(".pg-ask .bk-tab", has_text="Ask the graph").first.click()
+        page.wait_for_timeout(POLL_MS)
+        # The second input on the page, the document chat's being the first:
+        # the question chat is the second tab and Panel keeps both in the
+        # document.
+        assert page.locator(INPUT).last.is_visible()
+
     def test_the_toggle_round_trips(self, opened, page):
         _zen(page, True)
         _zen(page, False)
@@ -548,7 +564,7 @@ class TestZenMode:
         whole claim being made.
         """
         _zen(page, True)
-        page.get_by_role("button", name="Send").click()
+        page.get_by_role("button", name="Send").first.click()
         page.wait_for_selector(
             '[data-testid="graph-state"][data-turns="1"], [data-testid="run-status"][data-status="error"]',
             state="attached",

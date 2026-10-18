@@ -10,6 +10,12 @@ before the request leaves, so an arm can be reported as schema-constrained
 while a quarter of the schema never reached the model. That is invisible
 unless something prints it, so this prints it.
 
+Beside them, the plain form: the same answer for a reader who is being shown
+one document rather than comparing two arms. It is here and not in the
+interface because what it says is a rendering decision and not a layout one,
+and because a sentence nothing can call without Panel is a sentence nothing
+can test either.
+
 Rows are plain dicts and every function is pure, which keeps the read-outs
 testable without a provider and without Panel installed.
 """
@@ -22,15 +28,26 @@ from typing import Any
 from oold_llm_bench.grading.score import TaskScore
 
 __all__ = [
+    "PLAIN_NOTHING",
     "cost_rows",
     "cost_total",
     "degradation_rows",
     "document_yaml",
+    "plain_identity",
+    "plain_summary",
     "schema_rows",
     "score_rows",
     "session_call_rows",
     "validation_rows",
 ]
+
+PLAIN_NOTHING = "Nothing was found in this document."
+"""What an answer that drew no entity says, rather than a count of zero.
+
+A reader shown "0 things" reads it as a number beside other numbers. The
+answer being reported is that the document produced nothing, which is a
+sentence and not a measurement.
+"""
 
 
 def score_rows(score: TaskScore) -> list[dict[str, Any]]:
@@ -147,6 +164,48 @@ def document_yaml(entities: Iterable[Mapping[str, Any]]) -> str:
     if not documents:
         return ""
     return yaml.safe_dump_all(documents, sort_keys=True, allow_unicode=True)
+
+
+def plain_summary(counts: Mapping[str, Any]) -> str:
+    """One answer's counts, for a reader who is not comparing it with another.
+
+    One vocabulary for one picture: what the technical line calls entities and
+    links is things and relations here, and neither view has a third word for
+    either. A reader who is told "things" in the chat and "entities" under the
+    graph has to work out that both name the dots.
+
+    Dangling edges, self-loops and isolated entities are left out, and so is
+    the score. Each of them says how this answer stands against another one,
+    which is the question an arm is read under; a person watching one document
+    being drawn is asking what was found in it.
+    """
+    things = int(counts.get("entities", 0) or 0)
+    relations = int(counts.get("links", 0) or 0)
+    if not things:
+        return PLAIN_NOTHING
+    found = _plural(things, "thing")
+    if not relations:
+        return f"Found {found}." if things == 1 else f"Found {found}, and no relation between them."
+    return f"Found {found} and {_plural(relations, 'relation')} between them."
+
+
+def plain_identity(pairs: int) -> str:
+    """The decision an answer leaves open, or nothing where it leaves none.
+
+    A deferred identity survives into the plain form where a merge that was
+    decided does not. The merge is settled and the route it took is a question
+    about the resolver; a deferred pair is the one thing in the picture that
+    is still a question, and the person looking at it is who it is waiting for.
+    """
+    if pairs < 1:
+        return ""
+    opening = "One pair" if pairs == 1 else f"{pairs} pairs"
+    each = "" if pairs == 1 else "each "
+    return f"{opening} may {each}be the same thing reported twice, which is left for you to decide."
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 def degradation_rows(degradation: Any) -> list[dict[str, Any]]:

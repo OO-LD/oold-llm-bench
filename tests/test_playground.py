@@ -13,6 +13,7 @@ assumes.
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import math
@@ -69,8 +70,10 @@ from oold_llm_bench.playground import (
     wikidata_schemaorg_tasks,
 )
 from oold_llm_bench.playground.app import STATE_STYLE, state_html
+from oold_llm_bench.playground.ask import CLIENT_FAILED, UNREADABLE
 from oold_llm_bench.playground.corpora import NAME_SLOT, is_scoreable
 from oold_llm_bench.playground.graph import CLOSE_MATCH_COLOUR, NESTED_COLOUR, PARALLEL_ROUNDNESS, SELF_ANGLE
+from oold_llm_bench.playground.panels import PLAIN_NOTHING, plain_identity, plain_summary
 from oold_llm_bench.playground.replay import _ids_in
 from oold_llm_bench.runner import offered_catalogue
 from oold_llm_bench.tasks.models import (
@@ -2253,6 +2256,25 @@ class TestWhatZenDefaultsTo:
         assert self._started(zen=True).arm.value == UNION_ENFORCED_ARM
         assert self._started().arm.value != UNION_ENFORCED_ARM
 
+    def test_zen_runs_the_model_that_asserts_edges(self):
+        """One pasted recipe, same catalogue, arm and orchestration:
+        gpt-5-mini returned 12 nodes and 18 edges, claude-haiku-4-5 four and
+        none. A demonstration of graph construction has to draw a graph."""
+        from oold_llm_bench.playground.app import DEMO_MODEL
+
+        assert self._started(zen=True).model.value == DEMO_MODEL
+        assert self._started().model.value != DEMO_MODEL
+
+    def test_a_model_that_was_asked_for_is_not_replaced(self):
+        """A caller naming the dataclass default is not distinguishable from
+        one who named nothing, which is what `_declared` is for. So the case
+        this pins is a model that differs from it."""
+        from oold_llm_bench.playground.app import DEMO_MODEL
+        from oold_llm_bench.playground.session import Options, model_names
+
+        named = next(name for name in model_names() if name not in {Options().model, DEMO_MODEL})
+        assert self._started(zen=True, options=Options(model=named)).model.value == named
+
     def test_the_union_arms_are_in_the_picker(self):
         """They are put in the registry by a call, not by an import, and the
         playground never made it."""
@@ -2472,3 +2494,351 @@ class TestTheStepARunIsOn:
         assert 'data-status="running"' in published
         assert 'data-step="properties"' in published
         assert "running properties" in published
+
+
+class TestThePlainForm:
+    """One answer in the words of someone being shown it.
+
+    The technical line is written for a reader holding two answers side by
+    side, which is what every count in it is for: dangling edges, self-loops
+    and isolated entities each say how this answer went wrong against another
+    one. A demonstration has no other answer, and the identifiers in front of
+    the picture are then read by nobody.
+    """
+
+    def test_things_and_relations_are_counted_in_one_sentence(self):
+        assert plain_summary({"entities": 5, "links": 2}) == "Found 5 things and 2 relations between them."
+
+    def test_one_of_either_is_singular(self):
+        assert plain_summary({"entities": 1, "links": 0}) == "Found 1 thing."
+        assert plain_summary({"entities": 2, "links": 1}) == "Found 2 things and 1 relation between them."
+
+    def test_no_relation_is_stated_rather_than_left_out(self):
+        """Dots with no lines between them is the finding the demonstration
+        arm exists to avoid, and silence about relations reads as an omission
+        rather than as a result."""
+        assert plain_summary({"entities": 4, "links": 0}) == "Found 4 things, and no relation between them."
+
+    def test_an_answer_that_drew_nothing_is_a_sentence_and_not_a_zero(self):
+        assert plain_summary({}) == PLAIN_NOTHING
+        assert plain_summary({"entities": 0, "links": 0}) == PLAIN_NOTHING
+
+    def test_what_only_a_comparison_reads_is_dropped(self):
+        said = plain_summary({"entities": 2, "links": 1, "dangling": 3, "self_loops": 4, "isolated": 5})
+        assert said == "Found 2 things and 1 relation between them."
+
+    def test_one_vocabulary_across_the_two_views(self):
+        """Things and relations are the plain names for entities and links,
+        and the plain form uses the technical word for neither."""
+        said = plain_summary({"entities": 2, "links": 1})
+        assert "entities" not in said
+        assert "links" not in said
+
+    def test_an_identity_left_open_is_one_sentence_naming_no_vocabulary(self):
+        said = plain_identity(1)
+        assert said == "One pair may be the same thing reported twice, which is left for you to decide."
+        assert "closeMatch" not in said
+
+    def test_several_pairs_are_counted(self):
+        assert plain_identity(3).startswith("3 pairs may each be")
+
+    def test_nothing_left_open_says_nothing(self):
+        assert plain_identity(0) == ""
+
+
+class ScriptedClient:
+    """A client whose replies are written down, one per call, in order.
+
+    Exhausting the script is a failure rather than a default reply: a loop
+    that called once more than the test expected would otherwise be reported
+    as the test passing.
+    """
+
+    model = "scripted"
+
+    def __init__(self, *replies: dict) -> None:
+        self.replies = list(replies)
+        self.sent: list[list] = []
+
+    def invoke(self, messages, *, response_format=None, strict=False):
+        from oold.agent.client import ChatResponse
+
+        self.sent.append(list(messages))
+        assert self.replies, f"the loop called {len(self.sent)} times and the script holds fewer"
+        return ChatResponse(text=json.dumps(self.replies.pop(0), ensure_ascii=False))
+
+
+PERSON_QUERY = "SELECT ?label WHERE { ?s a schema:Person ; rdfs:label ?label }"
+
+
+@pytest.fixture(scope="class")
+def session():
+    """One Playground per test class, reset before each test rather than rebuilt.
+
+    A Playground generates its task selector out of the schema collection,
+    which is most of a minute, and a class of twenty tests that each build one
+    spends that twenty times over for a widget none of them reads. What a test
+    does need back is the graph, the outcome and the controls, which the
+    ``playground`` fixture of each class puts back.
+    """
+    pytest.importorskip("panel")
+    pytest.importorskip("panelini")
+    from oold_llm_bench.playground.app import Playground
+
+    return Playground(load_schemaorg(), task_count=2)
+
+
+@pytest.fixture(scope="module")
+def answered():
+    """One segmented replay run: two entities, the edge between them, no error."""
+    task = linked_task()
+    options = Options(orchestration="segmented", model="gpt-5-mini")
+    return run_once(build_cell(task, options), ReplayClient(task))
+
+
+@needs_schemaorg
+class TestAskingTheGraph:
+    """The second chat, which reads back what the first one drew.
+
+    The loop itself is tested in ``tests/test_playground_ask.py``, against a
+    scripted client and no interface. What is tested here is the wiring: the
+    client the session builds, the condition the last answer ran under, what
+    reaches the chat, and that a question is a question and not an edit.
+    """
+
+    @pytest.fixture
+    def playground(self, session):
+        """The session in the state a new one would be in."""
+        from oold_llm_bench.playground.app import PROVIDER
+
+        session.state.clear()
+        session.outcome = None
+        session.call_log.clear()
+        session.ask_chat.clear()
+        session.zen_toggle.value = False
+        session.client_choice.value = PROVIDER
+        return session
+
+    def scripted(self, playground, *replies: dict) -> ScriptedClient:
+        client = ScriptedClient(*replies)
+        playground.client_for = lambda *args: client
+        return client
+
+    def drawn(self, playground) -> None:
+        """Two entities and the edge between them, folded in as a turn would."""
+        answer = named_answer(
+            ("e1", "Person", "Andrea"),
+            ("e2", "Organization", "ExampleCorp"),
+            link=("e1", "worksFor", "e2"),
+        )
+        playground.fold(Outcome(cell=None, graph=build_graph(answer)))
+
+    def asked(self, playground, question: str = "Who is in the graph?") -> str:
+        return asyncio.run(playground._on_question(question, "You", None)).object
+
+    def test_the_question_chat_is_a_tab_beside_the_document_chat(self, playground):
+        assert list(playground.chats) == [playground.chat, playground.ask_chat]
+        assert playground.chats._names == ["Document", "Ask the graph"]
+        assert "pg-ask" in playground.chats.css_classes
+
+    def test_the_chats_stay_in_zen_where_the_read_outs_do_not(self, playground):
+        """The one read-out a demonstration keeps. What the nine tabs answer
+        is how this answer compares with another one; a question put to the
+        graph is about this one."""
+        playground.zen_toggle.value = True
+        assert playground.chats.visible is True
+        assert playground.ask_chat.visible is True
+        assert playground.tabs.visible is False
+
+    def test_asking_before_anything_is_drawn_says_there_is_nothing_to_query(self, playground):
+        """A call spent to discover an empty graph is a call spent on
+        nothing, and the reader is owed the sentence instead."""
+        client = self.scripted(playground)
+        assert "nothing to query" in self.asked(playground)
+        assert client.sent == []
+
+    def test_a_question_is_answered_out_of_the_rows_a_query_returned(self, playground):
+        client = self.scripted(
+            playground,
+            {"action": "query", "sparql": PERSON_QUERY, "answer": ""},
+            {"action": "answer", "sparql": "", "answer": "Andrea, who works for ExampleCorp."},
+        )
+        self.drawn(playground)
+        assert self.asked(playground) == "Andrea, who works for ExampleCorp."
+        assert len(client.sent) == 2
+
+    def test_every_query_is_shown_as_its_own_message(self, playground):
+        """The rows are what says the answer came from the graph rather than
+        from what the model knows about the subject."""
+        self.scripted(
+            playground,
+            {"action": "query", "sparql": PERSON_QUERY, "answer": ""},
+            {"action": "answer", "sparql": "", "answer": "Andrea."},
+        )
+        self.drawn(playground)
+        self.asked(playground)
+        shown = [message.object for message in playground.ask_chat.objects]
+        assert len(shown) == 1
+        assert "```sparql" in shown[0]
+        assert "| Andrea |" in shown[0]
+
+    def test_a_question_leaves_the_graph_as_it_was(self, playground):
+        """A node minted for a query would put the reader's own search into
+        the picture they are searching."""
+        self.scripted(
+            playground,
+            {"action": "query", "sparql": PERSON_QUERY, "answer": ""},
+            {"action": "answer", "sparql": "", "answer": "Andrea."},
+        )
+        self.drawn(playground)
+        before = playground.state.describe()
+        self.asked(playground)
+        assert playground.state.describe() == before
+
+    def test_where_no_answer_was_reached_the_stop_and_the_reason_are_shown(self, playground):
+        self.scripted(playground, {"action": "answer", "sparql": "", "answer": ""})
+        self.drawn(playground)
+        said = self.asked(playground)
+        assert UNREADABLE in said
+        assert "carried no answer" in said
+
+    def test_a_provider_failure_is_a_message_and_not_a_traceback(self, playground):
+        class Raising:
+            model = "raising"
+
+            def invoke(self, messages, *, response_format=None, strict=False) -> Never:
+                raise RuntimeError("no route to host")
+
+        playground.client_for = lambda *args: Raising()
+        self.drawn(playground)
+        said = self.asked(playground)
+        assert CLIENT_FAILED in said
+        assert "no route to host" in said
+
+    def test_a_client_that_cannot_be_built_is_reported_the_same_way(self, playground):
+        """Missing credentials raises where the client is built, which is
+        outside the loop that promises not to raise."""
+
+        def refuse(*args) -> Never:
+            raise RuntimeError("no credentials")
+
+        playground.client_for = refuse
+        self.drawn(playground)
+        said = self.asked(playground)
+        assert CLIENT_FAILED in said
+        assert "no credentials" in said
+
+    def test_offline_replay_is_refused_rather_than_asked(self, playground):
+        """`ReplayClient` reads a prompt for which extraction step it is and
+        answers that step from the expectation. Handed the action shape a
+        question is asked under it matches none of them and returns an object
+        with no action in it, which reports as a model that answered badly."""
+        from oold_llm_bench.playground.app import REPLAY
+
+        client = self.scripted(playground)
+        self.drawn(playground)
+        playground.client_choice.value = REPLAY
+        said = self.asked(playground)
+        assert "Offline replay" in said
+        assert client.sent == []
+
+    def test_the_question_is_told_the_catalogue_the_extraction_was_offered(self, playground):
+        """The condition that produced the graph and not the one the widgets
+        hold: a control moved since the run describes a run nobody made."""
+        task = linked_task()
+        outcome = run_once(build_cell(task, Options(orchestration="segmented", model="gpt-5-mini")), ReplayClient(task))
+        client = self.scripted(playground, {"action": "answer", "sparql": "", "answer": "ok"})
+        playground.apply(outcome)
+        self.asked(playground)
+        system = client.sent[0][0].content
+        assert "classes the extraction was offered" in system
+        assert "- Organization" in system
+
+    def test_nothing_having_run_leaves_the_catalogue_out_rather_than_guessing(self, playground):
+        client = self.scripted(playground, {"action": "answer", "sparql": "", "answer": "ok"})
+        self.drawn(playground)
+        self.asked(playground)
+        assert "classes the extraction was offered" not in client.sent[0][0].content
+
+
+@needs_schemaorg
+class TestWhatTheChatSaysAboutAnAnswer:
+    """Two views of one answer, each answering the question its view asks.
+
+    Normal mode is pinned here as much as zen is. The way a second rendering
+    of one outcome goes wrong is by quietly becoming the first one.
+    """
+
+    @pytest.fixture
+    def playground(self, session):
+        """The session in the state a new one would be in."""
+        session.state.clear()
+        session.outcome = None
+        session.zen_toggle.value = False
+        return session
+
+    def test_normal_mode_names_the_arm_the_model_and_every_count(self, playground, answered):
+        said = playground._message_for(answered).object
+        assert answered.cell.condition.key in said
+        assert answered.cell.model.model in said
+        assert answered.summary() in said
+        assert "Shortlist pooled over the fill calls" in said
+
+    def test_zen_says_what_was_found_and_nothing_else(self, playground, answered):
+        playground.zen_toggle.value = True
+        assert playground._message_for(answered).object == "Found 2 things and 1 relation between them."
+
+    def test_zen_drops_the_arm_the_condition_and_the_model(self, playground, answered):
+        playground.zen_toggle.value = True
+        said = playground._message_for(answered).object
+        for named in (answered.cell.condition.key, answered.cell.model.model, answered.cell.condition.arm):
+            assert named not in said
+
+    def test_an_identity_left_open_survives_into_the_plain_form(self, playground, answered):
+        """The one thing in the picture that is still a question, and the
+        person looking at it is who it waits for."""
+        from oold_llm_bench.playground.graph import Diff
+
+        decision = Decision(left="e1", right="e3", outcome=CLOSE_MATCH, route="judge", evidence="both named Andrea")
+        playground.zen_toggle.value = True
+        said = playground._message_for(answered, Diff(decisions=[decision])).object
+        assert "One pair may be the same thing reported twice" in said
+        assert "closeMatch" not in said
+
+    def test_a_merge_already_decided_is_not_in_the_plain_form(self, playground, answered):
+        """Nothing is asked of the reader by a decision already made."""
+        from oold_llm_bench.playground.graph import Diff
+
+        decision = Decision(left="e1", right="e3", outcome=EXACT_MATCH, route="agreement", evidence="same name")
+        playground.zen_toggle.value = True
+        said = playground._message_for(answered, Diff(decisions=[decision])).object
+        assert "Merged" not in said
+        assert said == "Found 2 things and 1 relation between them."
+
+    def test_a_failure_is_shown_in_full_in_both_views(self, playground):
+        failed = Outcome(cell=None, error="RuntimeError: no route to host")
+        assert "no route to host" in playground._message_for(failed).object
+        playground.zen_toggle.value = True
+        assert "no route to host" in playground._message_for(failed).object
+
+    def test_the_status_line_counts_the_way_the_chat_beside_it_counts(self, playground, answered):
+        """The status line is the one read-out zen keeps, so it sits under a
+        chat saying things and relations. Two names for one picture, one of
+        them unexplained, is what this rules out."""
+        playground.zen_toggle.value = True
+        playground.outcome = answered
+        playground.render(None)
+        assert "2 things and 1 relation" in playground.status_pane.object
+        assert "entities" not in playground.status_pane.object
+
+    def test_normal_mode_keeps_the_technical_line_under_the_graph(self, playground, answered):
+        playground.outcome = answered
+        playground.render(None)
+        assert html.escape(answered.summary()) in playground.status_pane.object
+
+    def test_a_failed_run_keeps_its_error_under_the_graph_in_both_views(self, playground):
+        failed = Outcome(cell=None, error="RuntimeError: no route to host")
+        playground.zen_toggle.value = True
+        playground.outcome = failed
+        playground.render(None)
+        assert "no route to host" in playground.status_pane.object

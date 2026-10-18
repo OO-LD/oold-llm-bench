@@ -25,6 +25,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from oold_llm_bench.config.models import entry_for
+from oold_llm_bench.playground.ask import CLIENT_FAILED, Asked, ask
 from oold_llm_bench.playground.corpora import (
     ALL_CLASSES,
     CORPORA,
@@ -47,6 +48,8 @@ from oold_llm_bench.playground.panels import (
     cost_rows,
     cost_total,
     document_yaml,
+    plain_identity,
+    plain_summary,
     schema_rows,
     score_rows,
     session_call_rows,
@@ -63,6 +66,7 @@ from oold_llm_bench.playground.session import (
     model_names,
     run_once,
 )
+from oold_llm_bench.runner.adapter import build_enforcement
 from oold_llm_bench.runner.arms import UNION_ENFORCED_ARM
 from oold_llm_bench.tasks.models import TaskRecord
 
@@ -81,6 +85,38 @@ EXAMPLE = (
     "and its caption refers to the record of Calder Wynn, a video file "
     "of 00:04:12 uploaded on 2024-03-18."
 )
+
+QUESTION_EXAMPLE = "Which file does the caption refer to, and how long is it?"
+"""What the question box offers, which is a question about the example.
+
+The two boxes are read together: one holds a document and the other holds
+something to ask about what that document drew, so a placeholder about an
+unrelated subject would read as a second task rather than as the next step.
+"""
+
+NOTHING_TO_ASK = (
+    "Nothing has been extracted yet, so there is nothing to query. "
+    "Send a document on the other tab first, then ask about what it drew."
+)
+"""Said instead of asking, where the graph holds nothing.
+
+A question against an empty projection is answerable: every query returns no
+rows and the model concludes the graph is empty, for the price of a call. The
+reader is owed the sentence rather than the bill.
+"""
+
+ASK_UNDER_REPLAY = (
+    "Offline replay answers from a task's own ground truth and has no answer to a question. "
+    "Choose the provider client to ask the graph."
+)
+"""Said instead of asking, where the client answers from a recording.
+
+:class:`~oold_llm_bench.playground.replay.ReplayClient` reads a prompt for
+which extraction step it is and answers that step from the expectation. Handed
+the action shape a question is asked under it matches none of them and returns
+an object with no action in it, which the loop reports as an unreadable reply:
+a stop reason about the model, for a question nothing was wrong with.
+"""
 
 STATE_PANE_HEIGHT = 220
 STATE_STYLE = "display:block;white-space:pre;overflow:auto;max-height:190px;font-size:11px;line-height:1.35;tab-size:2"
@@ -127,6 +163,23 @@ What it gives up: the union arms are registered from
 `schema-dump-catalog-enforced` and not from its `-strict` twin, so the decode
 constraint is a hint rather than a grammar. There is no strict union arm to
 pick instead, and making one changes a registry the benchmark shares.
+"""
+
+DEMO_MODEL = "gpt-5-mini"
+"""The model zen mode runs, because the default one asserts no edges.
+
+Measured on one pasted recipe, same catalogue, same arm, same orchestration,
+same document: `gpt-5-mini` returned 12 nodes and 18 edges, with each supply
+carrying its item and its amount; `claude-haiku-4-5` returned 4 nodes and 0.
+That is the finding already recorded against both Claude models under a
+binding grammar, reproduced here: the classes come back right and the extract
+call answers `type` and `id` and nothing else, so the entities are there and
+nothing joins them.
+
+A demonstration of graph construction that draws no graph demonstrates the
+opposite of its subject, so zen picks the model the graph figures were taken
+on. Normal mode is untouched: it runs the flat arm, where this does not
+arise, and comparing models is what that view is for.
 """
 
 DEMO_SETS = (DEMO_CLASSES,)
@@ -250,9 +303,11 @@ class Playground:
         )
         arm = DEMO_ARM if zen and self.options.arm == _default_arm() else self.options.arm
         self.arm = pn.widgets.Select(name="Arm", options=list(arm_names()), value=arm)
-        self.model = pn.widgets.Select(
-            name="Model", options=list(model_names()), value=self.options.model, css_classes=["pg-model"]
-        )
+        offered_models = list(model_names())
+        model = self.options.model
+        if zen and model == _declared("model") and DEMO_MODEL in offered_models:
+            model = DEMO_MODEL
+        self.model = pn.widgets.Select(name="Model", options=offered_models, value=model, css_classes=["pg-model"])
         # Named sets and not a count. Twenty-five of 122 leaves the answer in
         # or out by accident; the sets are the ontology's own branches, so a
         # reader asks for Person and Organization rather than for a number.
@@ -330,6 +385,29 @@ class Playground:
             sizing_mode="stretch_both",
             min_height=320,
         )
+        self.ask_chat = pn.chat.ChatInterface(
+            callback=self._on_question,
+            user="You",
+            show_rerun=False,
+            show_undo=False,
+            show_timestamp=False,
+            show_reaction_icons=False,
+            show_button_name=True,
+            callback_exception="verbose",
+            widgets=pn.widgets.TextAreaInput(placeholder=QUESTION_EXAMPLE, auto_grow=True, rows=3),
+            sizing_mode="stretch_both",
+            min_height=320,
+        )
+        # A container of its own and not a tenth read-out tab. The read-outs
+        # are hidden in zen, where this is the one thing a demonstration is
+        # still read out of: the picture says a graph was drawn and a question
+        # answered from rows is what says the graph can be used.
+        self.chats = pn.Tabs(
+            ("Document", self.chat),
+            ("Ask the graph", self.ask_chat),
+            css_classes=["pg-ask"],
+            sizing_mode="stretch_both",
+        )
 
         # A class per read-out. Panel keeps every tab in the document and only
         # hides the inactive ones, so a selector that names the table alone
@@ -402,7 +480,11 @@ class Playground:
         self._render_readouts()
 
     def _apply_zen(self) -> None:
-        """Leave a demo the chat, the graph, Clear graph and the status line.
+        """Leave a demo the chats, the graph, Clear graph and the status line.
+
+        The two chats stay because they are the demonstration: one draws the
+        graph and the other reads it back. The nine read-outs go, because what
+        they answer is how this answer compares with the last one.
 
         Hidden and never unbuilt. Every read-out of the condition reads the
         widgets as they stand rather than a stored copy, so a control taken
@@ -587,6 +669,80 @@ class Playground:
         except Exception:
             return None
 
+    async def _on_question(self, contents: str, user: str, instance: Any = None) -> Any:
+        """Put one question to the graph, off the loop, and show its turns on it.
+
+        Split for the reason :meth:`_on_message` is: answering spends one
+        provider call per query, and a call made on the event loop freezes
+        every session the server is holding.
+
+        Each query is its own message rather than a line of the answer. A
+        question is answered out of rows, and the rows are what says the
+        answer came from the graph instead of from what the model knows about
+        the subject.
+        """
+        pn = self.pn
+        refused = self._question_refusal()
+        if refused:
+            return pn.chat.ChatMessage(refused, user="Graph", show_timestamp=False)
+        asked = await asyncio.to_thread(self.question, contents)
+        chat = instance if instance is not None else self.ask_chat
+        for round_ in asked.rounds:
+            chat.send(round_.render(), user="Query", respond=False)
+        return self._answer_message(asked)
+
+    def _question_refusal(self) -> str:
+        """Why a question cannot be put at all, or ``""`` where it can.
+
+        Both refusals are cheap to state and expensive to find out: one costs
+        a call to learn the graph is empty, the other reports a client that
+        cannot be asked as a model that answered badly.
+        """
+        if not self.state.nodes:
+            return NOTHING_TO_ASK
+        if self.client_choice.value == REPLAY:
+            return ASK_UNDER_REPLAY
+        return ""
+
+    def question(self, text: str) -> Asked:
+        """Ask the graph as it stands. Touches no widget and changes no node.
+
+        The condition is the one the last answer ran under and not the one the
+        widgets hold: the catalogue a question is told about is the catalogue
+        the extraction was offered, and a control moved since then describes a
+        run nobody made. Where nothing has run there is no condition to take,
+        and the question is asked without a catalogue section rather than with
+        a guessed one.
+
+        A client that cannot be built comes back as the stop reason a client
+        that raised comes back as. Both are the same finding for a reader, and
+        :func:`~oold_llm_bench.playground.ask.ask` owns the vocabulary for it.
+        """
+        task = self._task_for(self.typed())
+        ran = self.outcome.cell if self.outcome is not None else None
+        try:
+            cell = ran if ran is not None else build_cell(task, self.effective_options(task))
+            client = self.client_for(cell, task, self.client_choice.value)
+            enforcement = build_enforcement(ran) if ran is not None else None
+        except Exception as exc:
+            return Asked(question=text, stop=CLIENT_FAILED, error=f"{type(exc).__name__}: {exc}")
+        return ask(text, self.state, client, enforcement=enforcement)
+
+    def _answer_message(self, asked: Asked) -> Any:
+        """The answer, or where the loop stopped instead of reaching one.
+
+        A stop reason is reported as itself and never as an answer. The loop
+        returns ``None`` wherever it gave up, and a reader shown the last
+        thing the model said would be reading a half-finished thought as the
+        graph's answer.
+        """
+        if asked.answer is not None:
+            return self.pn.chat.ChatMessage(asked.answer, user="Graph", show_timestamp=False)
+        lines = [f"No answer: {asked.stop}."]
+        if asked.error:
+            lines.append(asked.error)
+        return self.pn.chat.ChatMessage("\n\n".join(lines), user="Graph", show_timestamp=False)
+
     def run(self, document: str) -> Outcome:
         """Extract and fold the result in, for a caller with no event loop."""
         outcome = self.extract(document)
@@ -687,7 +843,22 @@ class Playground:
         self._render_readouts()
         self.state_pane.object = state_html(self.state)
         if outcome is not None:
-            self.status_pane.object = self._status_html("error" if outcome.error else "done", outcome.summary())
+            self.status_pane.object = self._status_html("error" if outcome.error else "done", self._detail_for(outcome))
+
+    def _detail_for(self, outcome: Outcome) -> str:
+        """The counts beside the status, in the words the view uses for them.
+
+        The status line is the one read-out zen keeps, so it sits under a chat
+        saying things and relations. Left as it is it would say entities and
+        links in the same breath, which is two names for one picture and one
+        of them unexplained.
+
+        A failure keeps the technical summary in both views, because what it
+        carries is the error and not a count.
+        """
+        if outcome.error or not self.zen_toggle.value:
+            return outcome.summary()
+        return plain_summary(outcome.graph.describe() if outcome.graph else {})
 
     def apply(self, outcome: Outcome) -> Diff | None:
         """Fold and render, for a caller with no event loop to split them on."""
@@ -713,17 +884,24 @@ class Playground:
         return paste_task(self.corpus, text.strip() or EXAMPLE, catalogue_set=self.chosen_sets())
 
     def _message_for(self, outcome: Outcome, diff: Diff | None = None) -> Any:
+        """One answer as the chat reports it, in the view it is reported in.
+
+        The two views are asking different questions of the same answer. A
+        reader comparing arms needs the arm, the condition, the model and
+        every way this answer is malformed, because those are what the next
+        answer differs in. A demonstration has no next answer to differ from,
+        and the identifiers in front of the picture are read by nobody.
+
+        A failure is the one part both views carry whole. It is not a measure
+        of this answer against another one, it is the reason there is no
+        answer, and a shortened one would have a reader guessing at it.
+        """
         pn = self.pn
         if outcome.error or outcome.cell is None:
             # A refusal before a cell is built carries the reason and nothing
             # else, so it reports as a failure rather than as a blank answer.
             return pn.chat.ChatMessage(f"Failed: {outcome.error}", user="Playground", show_timestamp=False)
-        lines = [f"**{outcome.cell.condition.key}** on `{outcome.cell.model.model}`", "", outcome.summary()]
         counts = outcome.graph.describe() if outcome.graph else {}
-        if counts.get("dangling"):
-            lines.append(f"{counts['dangling']} edge(s) point at an entity that was never reported.")
-        if counts.get("self_loops"):
-            lines.append(f"{counts['self_loops']} edge(s) point an entity at itself, which asserts nothing.")
         # This answer's decisions and not the session's. The ledger is only
         # cleared by `clear()`, so reading it here re-listed turn one's merges
         # on turn five and printed a closeMatch count that grows with the
@@ -736,9 +914,21 @@ class Playground:
         decisions = diff.decisions if diff is not None else []
         actions = [(d, action_for(d, auto_merge_exact_match=self.state.auto_merge_exact_match)) for d in decisions]
         merged = [d for d, action in actions if action == MERGE]
+        deferred = [d for d, action in actions if action == DEFER]
+        if self.zen_toggle.value:
+            plain = [plain_summary(counts)]
+            left_open = plain_identity(len(deferred))
+            if left_open:
+                plain.append(left_open)
+            return pn.chat.ChatMessage("\n\n".join(plain), user="Playground", show_timestamp=False)
+
+        lines = [f"**{outcome.cell.condition.key}** on `{outcome.cell.model.model}`", "", outcome.summary()]
+        if counts.get("dangling"):
+            lines.append(f"{counts['dangling']} edge(s) point at an entity that was never reported.")
+        if counts.get("self_loops"):
+            lines.append(f"{counts['self_loops']} edge(s) point an entity at itself, which asserts nothing.")
         if merged:
             lines.append("Merged as one entity: " + "; ".join(f"{d.right} and {d.left} ({d.route})" for d in merged))
-        deferred = [d for d, action in actions if action == DEFER]
         if deferred:
             lines.append(f"{len(deferred)} pair(s) left as skos:closeMatch for a person to resolve.")
         if diff is not None and diff.resolved_placeholders:
@@ -911,11 +1101,11 @@ class Playground:
 
     def layout(self) -> Any:
         pn = self.pn
-        # Clear graph and the zen switch sit under the chat, which is the one
+        # Clear graph and the zen switch sit under the chats, which are the
         # part of the interface both views keep. In the column with the other
         # buttons they would be hidden by the mode they exist to leave.
         left = pn.Column(
-            self.chat,
+            self.chats,
             pn.Row(self.reset_button, self.zen_toggle, sizing_mode="stretch_width", height=46),
             self.status_pane,
             sizing_mode="stretch_both",
@@ -948,11 +1138,22 @@ class Playground:
         return app
 
 
-def _default_arm() -> str:
-    """What ``Options`` declares, so an explicit choice can be told from none."""
+def _declared(name: str) -> str:
+    """What ``Options`` declares for a field, so an explicit choice can be
+    told from none.
+
+    Zen replaces a default and never a choice. The widget is handed a value
+    and cannot see where it came from, so the only way to tell a caller who
+    asked for the default from one who said nothing is to compare against the
+    dataclass.
+    """
     from dataclasses import fields
 
-    return str(next(field for field in fields(Options) if field.name == "arm").default)
+    return str(next(field for field in fields(Options) if field.name == name).default)
+
+
+def _default_arm() -> str:
+    return _declared("arm")
 
 
 def _default_orchestration() -> str:
