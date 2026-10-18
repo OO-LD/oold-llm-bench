@@ -230,7 +230,7 @@ class _Reader:
             self.classes[key] = named
         return set()
 
-    def field(self, key: str, field: str, value: Any) -> None:
+    def field(self, key: str, field: str, value: Any, index: int = 1) -> None:
         if value is None or value == "":
             # A null field is an absence, not an extracted value. Scoring it
             # as one would let an answer of nothing earn triples.
@@ -238,15 +238,18 @@ class _Reader:
         scalar = _scalarise(value)
         if isinstance(scalar, dict):
             # A nested object that is not a quantity is a separate entity,
-            # and the field that held it is an edge to it.
-            child = self.entity(scalar)
+            # and the field that held it is an edge to it. The key is derived
+            # from where the object sits, because an embedded object carries
+            # no id of its own: it is never pointed at, so it was never given
+            # one to invent.
+            child = self.entity(scalar, suggested=f"{key}-{field}-{index}")
             if child is not None:
                 self.nested.add(child)
                 self.triples.add(make_triple(key, field, Reference(key=child)))
             return
         if isinstance(scalar, list):
-            for item in scalar:
-                self.field(key, field, item)
+            for position, item in enumerate(scalar, start=1):
+                self.field(key, field, item, index=position)
             return
         if scalar is None:
             # A value and a unit that would not parse as a quantity.

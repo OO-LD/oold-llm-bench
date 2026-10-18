@@ -135,6 +135,19 @@ class ExpectedInstance(BaseModel):
     from disk scores the same."""
     optional_fields: dict[str, Any] = Field(default_factory=dict)
     """Scored when present, not counted as a miss when absent."""
+    written_inside: bool = False
+    """Whether this instance is written inside another rather than chosen.
+
+    A reified relation is: a `HowToSupply` says how much of an ingredient a
+    procedure uses, and it is never named by the document, never offered at
+    the step that chooses classes, and never an answer on its own. It exists
+    because the amount belongs to the pair and not to either end.
+
+    Set, it exempts the instance from the rule that every expected class is
+    in the catalogue. The rule is there so an expected class is reachable,
+    and this one is reachable through the slot that holds it, which is a
+    different route and not a missing one.
+    """
     mentions: tuple[str, ...] = ()
     """The words the document refers to this entity by.
 
@@ -325,7 +338,7 @@ class TaskRecord(BaseModel):
         if self.catalogue is None:
             return self
         offered = set(self.catalogue)
-        missing = sorted({i.class_path for i in self.expected} - offered)
+        missing = sorted({i.class_path for i in self.expected if not i.written_inside} - offered)
         if missing:
             raise ValueError(f"catalogue omits expected classes: {missing}")
         return self

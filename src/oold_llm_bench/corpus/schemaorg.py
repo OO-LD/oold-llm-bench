@@ -229,13 +229,14 @@ import hashlib
 import json
 import random
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from itertools import combinations
 from pathlib import Path
 from typing import Any, TypeVar
 
+from oold_llm_bench.corpus import preferences
 from oold_llm_bench.corpus.quantities import Notation, canonical_number, readable_kind, written_number
 from oold_llm_bench.grading.triples import Reference, Scalar, normalise_property
 from oold_llm_bench.tasks.models import (
@@ -307,43 +308,43 @@ _SUFFIX = ".schema.json"
 _MEMBER_POINTER = "#/$defs/member"
 _LITERAL_TYPES = frozenset({"string", "number", "integer", "boolean"})
 
-NESTED_ROOTS = (
-    # Reified relations and measurements. The thing has no identity apart from
-    # what it qualifies: a `QuantitativeValue` is not a thing, it is how much
-    # of one; a `Role` is not a person, it is a person in a capacity; a
-    # `Rating` is about the thing rated.
-    "StructuredValue",
-    "Role",
-    "Rating",
-    "Observation",
-    "GeospatialGeometry",
-    # Containers. A list is not a thing, it is an arrangement of things, and
-    # its member types are stated dynamically through `aggregateElement`,
-    # which a statically typed pipeline cannot read. What gets published is a
-    # `MusicPlaylist`, a `CreativeWork`, not a bare `ItemList`.
-    "ItemList",
-    "ListItem",
-    "DataFeedItem",
-    # Specifications and details: a block of constraints attached to one
-    # subject, never named or referenced on its own.
-    "ActionAccessSpecification",
-    "AlignmentObject",
-    "BedDetails",
-    "BroadcastFrequencySpecification",
-    "ConstraintNode",
-    "DigitalDocumentPermission",
-    "EnergyConsumptionDetails",
-    "EntryPoint",
-    "FloorPlan",
-    "HealthPlanCostSharingSpecification",
-    "MerchantReturnPolicySeasonalOverride",
-    "OccupationalExperienceRequirements",
-    "PropertyValueSpecification",
-    "Schedule",
-    "Seat",
-    "ServiceChannel",
-    "SpeakableSpecification",
-)
+_PREFERRED = preferences.load()
+
+COLLECTION_LINKS = preferences.named(_PREFERRED, preferences.MANY)
+"""The links that hold many on purpose: a list's members.
+
+Every other link written inside an embedded object points at one entity,
+because the object is the unit that repeats. A `HowToSupply` says how much of
+one thing a step needs, so three ingredients are three supplies, not one
+supply naming three items. Left unbounded, a recipe told to use `supply`
+answered with a single supply holding `["e5", "e6", "e29"]` and no
+`requiredQuantity`, which is the shape with its point removed: there is no
+amount an object can state once it names three things.
+
+A list is the case where many is the meaning rather than a collapse of it, and
+these two properties are where schema.org says so.
+"""
+
+SINGLE_NESTED = preferences.named(_PREFERRED, preferences.SINGLE)
+"""The nested properties that measure their holder, so they take one object.
+
+A supply repeats, a quantity does not: three ingredients are three supplies,
+and how much of one of them a step needs is one amount. Left unbounded, the
+amount arrived split across two objects, one carrying the number and the other
+the unit, on 14 of 17 supplies in a run and on `recipeYield` as well:
+
+    "requiredQuantity": [{"type": "QuantitativeValue", "value": [4]},
+                         {"type": "QuantitativeValue", "unitText": ["oz"]}]
+
+schema.org states no cardinality, and nothing in the shape separates a
+measurement from a record: all 38 nested properties this catalogue offers
+carry a link somewhere in their object. So the set is named rather than
+derived, and holds only the properties where a second object cannot mean a
+second measurement of the same subject. `additionalProperty` and `review` are
+not here, and neither is `supply`.
+"""
+
+NESTED_ROOTS = preferences.roots(_PREFERRED)
 """Classes that are never an entity of their own, by subtree root.
 
 A preference, not a reading of schema.org: a pragmatic typed knowledge graph
@@ -575,6 +576,15 @@ class SchemaClass:
     Kept beside the slots and the links rather than among them, for the
     reason the links are: the three are answered in three different shapes,
     and a draw has to ask for one of them and not another."""
+    required: tuple[str, ...] = ()
+    """The properties an instance of this class is not an instance without.
+
+    A profile's claim, not schema.org's, which requires nothing of anything.
+    `HowToSupply` without `item` is an amount with no word for what it
+    measures, so a graph that holds one has not said less, it has said
+    nothing. Read by the fill step beside what the property step chose: what
+    a class requires is not a thing to ask a model about.
+    """
     parents: tuple[str, ...] = ()
     """Every class named in ``allOf``, in the order the schema names them.
 
@@ -1102,7 +1112,12 @@ def _strict_declarations(
     return tuple(slots), tuple(links), tuple(nested)
 
 
-def load_classes(directory: Path, *, strict_readings: bool = False) -> list[SchemaClass]:
+def load_classes(
+    directory: Path,
+    *,
+    patches: Sequence[Path] | None = None,
+    strict_readings: bool = False,
+) -> list[SchemaClass]:
     """Read the corpus, resolving each class's effective set of slots.
 
     The parent chain is followed for the same reason ``load_kinds`` follows it
@@ -1125,6 +1140,14 @@ def load_classes(directory: Path, *, strict_readings: bool = False) -> list[Sche
     ``address`` comes out an array of strings and the ``PostalAddress`` it
     also admits comes out nowhere.
 
+    ``patches`` are directories of class schemas merged over the source on a
+    name match, in order. They are a collection like the source and named the
+    same way, so a profile is read the way a corpus is read: a file per class,
+    titled with the class. A patch file whose class the source does not hold
+    adds that class. ``None`` takes whatever the environment or the shipped
+    preference declares, which is how every caller got it before it was a
+    parameter.
+
     ``strict_readings`` reads a property whose range offers a choice by
     :func:`_strict_declarations` instead. Off by default, and that is the whole
     reason it is a parameter: every result so far was measured against the
@@ -1137,6 +1160,16 @@ def load_classes(directory: Path, *, strict_readings: bool = False) -> list[Sche
     for path in sorted(directory.glob("*.schema.json")):
         schema = json.loads(path.read_text(encoding="utf-8"))
         raw[schema.get("title") or path.stem] = schema
+    # The vendored collection stays byte-exact and the preference is merged
+    # over it, so what this package means by schema.org is a document rather
+    # than a set of constants nothing outside it can read. The chain goes in
+    # with it: a class refining a property it inherits has nothing of its own
+    # to merge onto until the member it means is resolved.
+    held = _PREFERRED if patches is None else preferences.load(tuple(patches))
+    # Read before the merge: afterwards a member the patch removed and one
+    # that was never there are the same thing.
+    gone = preferences.suppressed(held)
+    raw = preferences.apply(raw, held, {name: _parents_of(schema) for name, schema in raw.items()})
 
     parents = {name: _parents_of(schema) for name, schema in raw.items()}
     datatypes = _resolve_datatypes(raw)
@@ -1165,10 +1198,11 @@ def load_classes(directory: Path, *, strict_readings: bool = False) -> list[Sche
     return [
         SchemaClass(
             name=name,
-            slots=_effective(name, parents, slots),
-            links=_effective(name, parents, links),
-            nested=_effective(name, parents, nested),
+            slots=_effective(name, parents, slots, absent=gone),
+            links=_effective(name, parents, links, absent=gone),
+            nested=_effective(name, parents, nested, absent=gone),
             parents=parents.get(name, ()),
+            required=tuple(schema.get("required") or ()),
             label=(schema.get("title") or name).strip(),
             description=(schema.get("description") or "").strip(),
             iri=str(schema.get("x-oold-iri") or ""),
@@ -1222,6 +1256,7 @@ def _effective(
     parents: dict[str, tuple[str, ...]],
     declared: dict[str, tuple[_Property, ...]],
     seen: frozenset[str] = frozenset(),
+    absent: Mapping[str, frozenset[str]] | None = None,
 ) -> tuple[_Property, ...]:
     """A class's own properties, followed by the ones it takes from above.
 
@@ -1230,12 +1265,13 @@ def _effective(
     the ancestor's, and everything that arrives from above is marked so a
     draw can prefer what the class says about itself.
     """
-    merged = list(declared.get(name, ()))
-    taken = {item.name for item in merged}
+    gone = (absent or {}).get(name, frozenset())
+    merged = [item for item in declared.get(name, ()) if item.name not in gone]
+    taken = {item.name for item in merged} | set(gone)
     for parent in parents.get(name, ()):
         if parent in seen or parent not in declared:
             continue
-        for item in _effective(parent, parents, declared, seen | {name}):
+        for item in _effective(parent, parents, declared, seen | {name}, absent):
             if item.name in taken:
                 continue
             taken.add(item.name)
@@ -1396,8 +1432,16 @@ def linked_classes(classes: list[SchemaClass]) -> list[SchemaClass]:
     carry a slot that can name them, 62 declare a link whose range is one of
     those 87, and those 62 are the pool. The 524 declared links between them
     yield 397 drawable pairs over 38 distinct targets.
+
+    A class written inside another is not one of them, however many links it
+    declares. `HowToSupply` says what a procedure consumes and is never an
+    entity a document is about, so a drawn pair sourced from one describes
+    nothing: it entered this pool only because refining an inherited property
+    makes a class declare it, which is a statement about the vocabulary and
+    not about what a document can be.
     """
-    return [cls for cls in classes if resolvable_links(cls, classes)]
+    inside = nested_classes({cls.name: cls.parents for cls in classes})
+    return [cls for cls in classes if cls.name not in inside and resolvable_links(cls, classes)]
 
 
 def value_object_classes(classes: list[SchemaClass], pool: list[SchemaClass] | None = None) -> tuple[str, ...]:
@@ -2520,6 +2564,32 @@ def render_entry(
     return "\n".join(lines)
 
 
+def _through_nested(
+    cls: SchemaClass,
+    by_name: dict[str, SchemaClass],
+    names: set[str],
+) -> list[tuple[str, tuple[str, ...]]]:
+    """The routes that run through an object a class writes inside itself.
+
+    Through the object, not only up to it. A nested class is never offered,
+    so `HowTo.supply` reached `HowToSupply` and stopped, and the route that
+    actually reaches a product, `HowTo.supply.item`, appeared in no entry at
+    all. Asked which class to place an ingredient in, a model reading
+    `Product` saw it reached only by other products and placed sixteen
+    ingredients nowhere.
+    """
+    found: list[tuple[str, tuple[str, ...]]] = []
+    for item in cls.own_nested:
+        for inner in (by_name.get(name) for name in item.ranges):
+            if inner is None:
+                continue
+            for link in inner.links:
+                reached = tuple(target for target in link.ranges if target in names)
+                if reached:
+                    found.append((f"{item.name}.{link.name}", reached))
+    return found
+
+
 def reached_by(
     classes: list[SchemaClass],
     offered: Collection[str] | None = None,
@@ -2550,6 +2620,7 @@ def reached_by(
     itself: a relation whose holder is not dumped cannot be stated.
     """
     names = set(offered) if offered is not None else {cls.name for cls in classes}
+    by_name = {cls.name: cls for cls in classes}
     found: dict[str, list[tuple[str, str]]] = {}
     for cls in classes:
         if cls.name not in names:
@@ -2558,6 +2629,7 @@ def reached_by(
             (link.name, link.ranges) for link in offerable_links(cls, names, declared_only=True)[0]
         ]
         holds += [(item.name, item.ranges) for item in cls.own_nested]
+        holds += _through_nested(cls, by_name, names)
         for prop, ranges in holds:
             for target in ranges:
                 if target in names:
@@ -2573,8 +2645,16 @@ def render_class(
     offered: Collection[str] | None = None,
     reached_by: Mapping[str, tuple[tuple[str, str], ...]] | None = None,
     targets: Mapping[str, SchemaClass] | None = None,
+    describe_slots: bool = False,
+    embed_nested: int = 1,
 ) -> str:
     """One catalogue entry, as the prompt can show it.
+
+    ``describe_slots`` gives every property its own gloss and not only the
+    links. Off by default because the entry is re-sent on every call and a
+    gloss on every line of every class is a standing charge for text the
+    offer list already carries per entity; a parameter rather than a choice,
+    because which of those costs more is a question with an answer.
 
     The renamed entry carries the slot structure and nothing else. Keeping the
     label and the description would hand back in the catalogue exactly the
@@ -2601,17 +2681,30 @@ def render_class(
         if cls.parents:
             lines.append(f"  extends: {', '.join(cls.parents)}")
     for slot in cls.own_slots[:max_slots]:
-        text = f"  {property_identifier(slot.name, variant)} ({slot.kind.value})"
+        said = one_line(slot.description) if describe_slots else ""
+        named = property_identifier(slot.name, variant)
+        text = f"  {named}: {said} ({slot.kind.value})" if said else f"  {named} ({slot.kind.value})"
         if slot.choices:
-            text += ": " + ", ".join(slot.choices[:8])
+            text += " one of: " + ", ".join(slot.choices[:8])
         lines.append(text)
     if with_links:
-        links = offerable_links(cls, offered, declared_only=True)[0] if offered is not None else list(cls.own_links)
+        held = set(offered or ())
+        pool = list((targets or {}).values())
+        links = (
+            offerable_links(cls, answerable_names(held, pool), declared_only=True)[0]
+            if offered is not None
+            else list(cls.own_links)
+        )
         for link in links:
-            reaches = ", ".join(class_identifier(name, variant) for name in link.ranges)
-            lines.append(f"  {property_identifier(link.name, variant)} (link: {reaches})")
+            reaches = ", ".join(
+                class_identifier(name, variant)
+                for name in (satisfying(link.ranges, offered, pool) if offered is not None else link.ranges)
+            ) or ", ".join(class_identifier(name, variant) for name in link.ranges)
+            said = one_line(link.description)
+            named = property_identifier(link.name, variant)
+            lines.append(f"  {named}: {said} (link: {reaches})" if said else f"  {named} (link: {reaches})")
         for item in cls.own_nested:
-            lines += _nested_block(item, variant, offered, targets)
+            lines += _nested_block(item, variant, offered, targets, describe_slots, embed_nested)
         incoming = (reached_by or {}).get(cls.name) or ()
         if incoming:
             shown = ", ".join(
@@ -2621,11 +2714,81 @@ def render_class(
     return "\n".join(lines)
 
 
+BUDGET = 320
+"""How much of a description an entry may carry.
+
+A budget and not a sentence count. Cut at the first sentence, every
+refinement this profile writes was lost: each states the vocabulary's own
+meaning first and what the profile means by it second, so `HowTo.supply`
+reached the model as "A sub-property of instrument." and the sentence saying
+a supply names what it is and how much of it is needed never arrived. Cut at
+nothing, schema.org's entry for `value` spends four hundred characters on
+Unicode digits and decimal points. Whole sentences while they fit is both.
+"""
+
+
+def one_line(text: str | None) -> str:
+    """A property's description, trimmed to what an entry can carry.
+
+    Its own cross-reference markup is resolved and both kinds of line break
+    are flattened, because a description reaching an entry with either in it
+    is a line that is not a line.
+    """
+    if not text:
+        return ""
+    flat = text.replace("\\n", " ").replace("\n", " ")
+    held = " ".join(re.sub(r"\[\[([^\]]+)\]\]", lambda found: found.group(1), flat).split())
+    kept: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s", held):
+        if kept and sum(len(one) + 1 for one in kept) + len(sentence) > BUDGET:
+            break
+        kept.append(sentence)
+    return " ".join(kept)
+
+
+def satisfying(
+    ranges: Collection[str],
+    offered: Collection[str],
+    classes: Collection[SchemaClass],
+) -> tuple[str, ...]:
+    """The offered classes that can stand where this range is declared.
+
+    A range is a class and not a name: `ListItem.item` ranges over `Thing`, so
+    a catalogue offering `Product` and `Substance` can answer it with either.
+    Written out as the declared range, the entry said `item (link: Thing)` for
+    a catalogue that offers no `Thing`, which names a class the reader cannot
+    choose; gated on the declared name, the property was dropped from the
+    entry altogether, and the one property that makes a supply a supply was
+    the one the catalogue never mentioned.
+
+    In catalogue order, so an entry reads the same way twice.
+    """
+    admitted = set(ranges)
+    by_name = {cls.name: cls for cls in classes}
+    found: list[str] = []
+    for name in offered:
+        seen, queue = set(), [name]
+        while queue:
+            above = queue.pop()
+            if above in seen:
+                continue
+            seen.add(above)
+            if above in admitted:
+                found.append(name)
+                break
+            queue.extend(by_name[above].parents if above in by_name else ())
+    return tuple(found)
+
+
 def _nested_block(
     item: Nested,
     variant: Variant,
     offered: Collection[str] | None,
     targets: Mapping[str, SchemaClass] | None,
+    describe_slots: bool = False,
+    depth: int = 1,
+    indent: str = "    ",
+    with_head: bool = True,
 ) -> list[str]:
     """One nested property, and what the object standing there carries.
 
@@ -2638,19 +2801,45 @@ def _nested_block(
     `HowToStep` block of a dozen lines and one of a hundred and forty.
     """
     named = ", ".join(class_identifier(name, variant) for name in item.ranges)
-    head = f"  {property_identifier(item.name, variant)} (nested: {named})"
+    # The property's own gloss, which had nowhere else to go. A nested class
+    # has no entry of its own, so the head line is the only place the
+    # vocabulary can say what the property holding the object is for, and it
+    # was the one line in the block that said nothing: `supply (nested:
+    # HowToSupply)` against `item: The thing this entry is for.` underneath.
+    held = one_line(item.description)
+    shown = property_identifier(item.name, variant)
+    head = f"  {shown}: {held} (nested: {named})" if held else f"  {shown} (nested: {named})"
+    opening = [head] if with_head else []
     target = next((targets[name] for name in item.ranges if targets and name in targets), None)
     if target is None or targets is None:
-        return [head]
+        return list(opening)
     names = set(offered) if offered is not None else set()
-    lines, readable, seen = [head], [], set()
+    lines, readable, seen = list(opening), [], set()
     queue = [target]
     while queue:
         current = queue.pop(0)
         if current.name in seen:
             continue
         seen.add(current.name)
-        lines += _declared_lines(current, variant, names)
+        lines += _declared_lines(current, variant, names, tuple((targets or {}).values()), describe_slots, indent)
+        if depth > 1:
+            # As deep as the answer shape goes. Stopping a level short, the
+            # entry said how to state a yield's amount and never how to state
+            # a supply's, while the offer carried `supply.requiredQuantity.value`
+            # two hundred lines below: one prompt, two depths, disagreeing.
+            # Body only: the line naming the object is already written above
+            # it by :func:`_declared_lines`, with its gloss and its range.
+            for inner in current.own_nested:
+                lines += _nested_block(
+                    inner,
+                    variant,
+                    offered,
+                    targets,
+                    describe_slots,
+                    depth - 1,
+                    indent + "  ",
+                    with_head=False,
+                )
         for parent in current.parents:
             if parent in names:
                 readable.append(parent)
@@ -2661,22 +2850,40 @@ def _nested_block(
     return lines
 
 
-def _declared_lines(cls: SchemaClass, variant: Variant, names: set[str]) -> list[str]:
+def _declared_lines(
+    cls: SchemaClass,
+    variant: Variant,
+    names: set[str],
+    pool: Collection[SchemaClass] = (),
+    describe_slots: bool = False,
+    indent: str = "    ",
+) -> list[str]:
     """What one class declares, written for the inside of a nested block."""
     lines: list[str] = []
     for slot in cls.own_slots:
-        text = f"    {property_identifier(slot.name, variant)} ({slot.kind.value})"
+        said = one_line(slot.description) if describe_slots else ""
+        named = property_identifier(slot.name, variant)
+        text = f"{indent}{named}: {said} ({slot.kind.value})" if said else f"{indent}{named} ({slot.kind.value})"
         if slot.choices:
             text += ": " + ", ".join(slot.choices)
         lines.append(text)
     for link in cls.own_links:
-        if link.ranges and names and not set(link.ranges) & names:
+        admits = satisfying(link.ranges, names, pool) if names else tuple(link.ranges)
+        if link.ranges and names and not admits:
             continue
-        reach = ", ".join(class_identifier(name, variant) for name in link.ranges)
-        lines.append(f"    {property_identifier(link.name, variant)} (link: {reach})")
+        reach = ", ".join(class_identifier(name, variant) for name in (admits or link.ranges))
+        said = one_line(link.description)
+        named = property_identifier(link.name, variant)
+        lines.append(f"{indent}{named}: {said} (link: {reach})" if said else f"{indent}{named} (link: {reach})")
     for inner in cls.own_nested:
         held = ", ".join(class_identifier(name, variant) for name in inner.ranges)
-        lines.append(f"    {property_identifier(inner.name, variant)} (nested: {held})")
+        # Always, as for a link. A container is where this profile states what
+        # it means by a property, and a line reading `requiredQuantity (nested:
+        # QuantitativeValue)` says nothing the three other quantity-shaped
+        # properties in the same entry do not say too.
+        said = one_line(inner.description)
+        named = property_identifier(inner.name, variant)
+        lines.append(f"{indent}{named}: {said} (nested: {held})" if said else f"{indent}{named} (nested: {held})")
     return lines
 
 
@@ -2932,10 +3139,15 @@ def slot_schema(slot: Slot, variant: Variant) -> dict[str, Any]:
     pattern = _LEXICAL_PATTERN.get(slot.kind)
     if pattern:
         one["pattern"] = pattern
-    return {"type": "array", "items": one}
+    # A functional property says so by its type. Left an array, a quantity's
+    # `value` and `unitText` accepted a second entry, and a package's content
+    # was filed as the second element of the supply's amount:
+    # `{"unitText": ["bag", "g"], "value": [1, 750]}`, one node doing the work
+    # of two and the second node never written.
+    return one if slot.name in SINGLE_NESTED else {"type": "array", "items": one}
 
 
-def link_schema(link: Link | None = None) -> dict[str, Any]:
+def link_schema(link: Link | None = None, *, single: bool = False) -> dict[str, Any]:
     """One node-valued property as JSON Schema.
 
     The id of the entity it points at, as a string, with the classes it may
@@ -2967,7 +3179,11 @@ def link_schema(link: Link | None = None) -> dict[str, Any]:
         item["description"] = link.description or f"The id of the {' or '.join(link.ranges)} this points at."
         if link.ranges:
             item["x-oold-range"] = list(link.ranges)
-    return {"type": "array", "items": item}
+    # A slot that takes one value says so by its type, not by a cap on an
+    # array of one. `maxItems` is advisory on at least one provider: a model
+    # sent `maxItems: 1` returned two objects anyway, and a constraint a
+    # grammar does not enforce is a comment. A string cannot hold two.
+    return item if single else {"type": "array", "items": item}
 
 
 def nested_schema(
@@ -3050,13 +3266,15 @@ def nested_schema(
     declared-only leaves a supply unable to say how much of something a step
     needs, which is half of what a supply is.
 
-    Resolved links and not declared ones, which is the reading
-    :func:`branches_for` takes and the opposite of the rule above for slots.
-    The slot rule is about noise: ``Thing`` gives every class ``name``, so
-    repeating it says nothing about the range. A link is the other case.
-    ``HowToSupply`` declares no link at all and takes ``item`` from
-    ``ListItem``, so declared-only would leave the object no way to name
-    anything, which is the state this is here to end.
+    Resolved and not declared, for both. ``HowToSupply`` declares no link at
+    all and takes ``item`` from ``ListItem``, so declared-only would leave the
+    object no way to name anything. The same argument runs for the scalars and
+    was missed: ``PropertyValue`` takes ``name`` from ``Thing``, and an
+    embedded object is not a class in a catalogue where repeating ``name``
+    would be noise, it is the only place its own literals can go. Without it a
+    recipe's twenty ingredients came back as
+    ``{"unitText": ["oz Chorizo sausage"], "value": [4]}``, the name of the
+    thing packed into the unit because no slot held it.
 
     ``offered`` gates them, the way :func:`offerable_links` gates a class's
     own. A link whose range no offered class can satisfy cannot be answered,
@@ -3064,35 +3282,67 @@ def nested_schema(
     fill. ``None`` means no caller has said what is on offer, and a link that
     cannot be gated is not emitted at all: the ids it would point at are the
     plan's, and nothing here knows whether the plan can hold one.
+
+    *There is no id.* Nothing points at an embedded object by key, so it never
+    needed one, and the slot was the only place on the object that accepted an
+    entity key. Told in words that it was not a reference, the step used it as
+    one anyway: four supplies came back carrying the right amounts and no
+    `item`, each one named after the ingredient it was for. The pairing was
+    known and written in the one field that could not express it. Removing the
+    slot leaves the link as the only way to say it.
+
+    Entity ids are not minted here either, and never were: the plan issues
+    them at the step that chooses classes and the fill step is given them.
+    Where an embedded object does have to be pointed at, which nothing needs
+    yet, the id to give it is derived rather than invented, as
+    ``<entity>-<property>-<index>``.
+
+    *The class slot is pinned.* An embedded object's class is settled by the
+    slot it stands in, so leaving the slot an open string lets the answer
+    rename it: objects declared `nested: PropertyValue` came back typed
+    `Thing` and one declared `nested: ItemList` came back `HowTo`. A const
+    where the slot admits one class, an enum where it admits several.
     """
     by_name = {cls.name: cls for cls in targets}
     names = set(offered or ())
+    admitted = [name for name in item.ranges if name in by_name] or list(item.ranges)
+    # What the object cannot be itself without, from the class rather than
+    # from the step: a supply with no item is an amount with no word for
+    # what it measures.
+    needed = tuple(
+        dict.fromkeys(prop for name in admitted for prop in getattr(by_name.get(name), "required", ()) or ())
+    )
     properties: dict[str, Any] = {
-        "id": {
-            "type": "string",
-            "description": "A short identifier for this entity, so another entity can point at it.",
-        },
-        "type": {
-            "type": "string",
-            "description": "The class this entity is an instance of.",
-        },
+        "type": (
+            {"type": "string", "const": admitted[0], "description": "The class this object is an instance of."}
+            if len(admitted) == 1
+            else {"type": "string", "enum": admitted, "description": "The class this object is an instance of."}
+        ),
     }
     for name in item.ranges:
         target = by_name.get(name)
         if target is None:
             continue
-        for slot in target.own_slots[:max_slots]:
+        for slot in target.slots[:max_slots]:
             properties.setdefault(property_identifier(slot.name, variant), slot_schema(slot, variant))
         if offered is not None:
-            for link in offerable_links(target, names)[0]:
-                properties.setdefault(property_identifier(link.name, variant), link_schema(link))
+            for link in offerable_links(target, answerable_names(names, targets))[0]:
+                properties.setdefault(
+                    property_identifier(link.name, variant),
+                    link_schema(link, single=link.name not in COLLECTION_LINKS),
+                )
         if depth > 1:
             for inner in target.nested:
                 properties.setdefault(
                     property_identifier(inner.name, variant),
                     nested_schema(inner, targets, variant, max_slots, depth - 1, offered),
                 )
-    return {"type": "array", "items": {"type": "object", "properties": properties, "required": ["type"]}}
+    demanded = ["type", *(name for name in needed if name in properties)]
+    held: dict[str, Any] = {"type": "object", "properties": properties, "required": demanded}
+    # One object and not an array of one, for the reason :func:`link_schema`
+    # gives: an amount arrived split across two objects, one carrying the
+    # number and the other the unit, under a cap that permitted only one.
+    return held if item.name in SINGLE_NESTED else {"type": "array", "items": held}
 
 
 def embedded_for(
@@ -3135,6 +3385,27 @@ def embedded_for(
         for cls in classes
         if cls.own_nested
     }
+
+
+def answerable_names(offered: Collection[str], classes: Collection[SchemaClass]) -> frozenset[str]:
+    """The offered classes and every class they specialise.
+
+    A link is gated on whether anything offered can satisfy its range, and
+    the range is a class, not a name: `ListItem.item` ranges over `Thing`, so
+    a catalogue offering `Product` can answer it. Compared by name alone the
+    link was dropped, and the one property that says what a supply is for was
+    absent from a corpus built to measure exactly that.
+    """
+    by_name = {cls.name: cls for cls in classes}
+    found: set[str] = set()
+    queue = list(offered)
+    while queue:
+        name = queue.pop()
+        if name in found:
+            continue
+        found.add(name)
+        queue.extend(by_name[name].parents if name in by_name else ())
+    return frozenset(found)
 
 
 def offerable_links(
