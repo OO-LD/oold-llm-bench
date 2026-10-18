@@ -12,11 +12,12 @@ and on every Python version.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import permutations
 
 from oold_llm_bench.grading.compare import MatchMode, same_value
-from oold_llm_bench.grading.triples import Scalar, Triple, make_triples
+from oold_llm_bench.grading.triples import Reference, Scalar, Triple, make_triples
 from oold_llm_bench.tasks.models import ExpectedInstance
 
 __all__ = ["Alignment", "Pairing", "align", "duplicates", "overlap"]
@@ -88,14 +89,55 @@ def overlap(
     return hits / len(wanted) + bonus
 
 
+def _states_a_value(instance: ExpectedInstance) -> bool:
+    """Whether an instance says anything that is not a reference.
+
+    An instance that only points at others has no content to be matched on
+    until those others are matched, which is what the second pass is for.
+    """
+    return any(
+        not isinstance(item, Reference)
+        for value in instance.fields.values()
+        for item in (value if isinstance(value, (list, tuple, set)) else [value])
+    )
+
+
 def align(
     expected: list[ExpectedInstance],
     produced: dict[str, frozenset[Triple]],
     modes: dict[str, MatchMode] | None = None,
     classes: dict[str, str] | None = None,
+    resolve: Callable[[dict[str, frozenset[Triple]], dict[str, str]], dict[str, frozenset[Triple]]] | None = None,
 ) -> Alignment:
-    """Match expected instances to produced ones, maximising total agreement."""
+    """Match expected instances to produced ones, maximising total agreement.
+
+    In two passes where ``resolve`` is given, because an instance whose whole
+    content is references cannot be matched on its content until the entities
+    it points at are matched. A reified relation is that instance: a supply
+    carries the item it is for and how much, and the item is a reference. Run
+    in one pass it scored zero against every candidate and was assigned
+    arbitrarily, so the amount was attached to whichever supply the sort
+    order put first. The first pass settles the instances that state
+    something of their own; ``resolve`` rewrites the produced references to
+    the keys that pass agreed on; the second pass then sees the reference-only
+    instances as the content they are.
+    """
     classes = classes or {}
+    if resolve is not None:
+        grounded = [instance for instance in expected if _states_a_value(instance)]
+        if grounded and len(grounded) != len(expected):
+            first = align(grounded, produced, modes, classes)
+            settled = first.matched()
+            rest = [instance for instance in expected if instance.key not in settled]
+            taken = set(settled.values())
+            left = {key: value for key, value in resolve(produced, settled).items() if key not in taken}
+            second = align(rest, left, modes, classes)
+            return Alignment(
+                pairings=(*first.pairings, *second.pairings),
+                unmatched_expected=second.unmatched_expected,
+                unmatched_produced=second.unmatched_produced,
+                exhaustive=first.exhaustive and second.exhaustive,
+            )
     expected_keys = [instance.key for instance in expected]
     produced_keys = sorted(produced)
     scores = {

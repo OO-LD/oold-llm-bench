@@ -513,7 +513,7 @@ def score_task(
     if unit_match is None:
         unit_match = UnitMatch.PHYSICAL if task.accepts_conversion else UnitMatch.EXACT
     by_entity = {key: produced.for_entity(key) for key in produced.entities()}
-    alignment = align(list(task.expected), by_entity, modes, produced.classes)
+    alignment = align(list(task.expected), by_entity, modes, produced.classes, resolve=_resolve_references)
     matched = alignment.matched()
     by_entity = _resolve_references(by_entity, matched)
 
