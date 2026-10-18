@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from oold_llm_bench.grading.vocabulary import PropertyHierarchy
     from oold_llm_bench.tasks.models import TaskRecord
 
-__all__ = ["match_entities", "score_fillable", "score_identify"]
+__all__ = ["match_entities", "named_in", "score_fillable", "score_identify"]
 
 
 def _said(value: object) -> str:
@@ -137,9 +137,26 @@ def _counts(got: set[str], want: set[str], hierarchy: PropertyHierarchy | None) 
     return hit + forgiven, len(got - want) - len(taken_got), len(want - got) - len(taken_want)
 
 
+def named_in(answer: tuple[str, ...] | dict[str, tuple[str, ...]]) -> tuple[str, ...]:
+    """The names an entity's answer holds, whichever shape it arrived in.
+
+    The step answers per candidate class, so one entity's answer is a map from
+    class to the names it states as that class. Read as a flat sequence it
+    yields the class names instead, which is set arithmetic over the wrong
+    vocabulary and reports zero for an answer that was entirely right.
+
+    A class names a slot or it does not; which of two candidate classes the
+    step filed it under is the class step's question and not this one's, so
+    the union is what gets scored.
+    """
+    if isinstance(answer, dict):
+        return tuple(dict.fromkeys(name for names in answer.values() for name in names))
+    return tuple(answer)
+
+
 def score_fillable(
     task: TaskRecord,
-    produced: dict[str, tuple[str, ...]],
+    produced: dict[str, tuple[str, ...] | dict[str, tuple[str, ...]]],
     mentions: dict[str, str] | None = None,
     *,
     expected: dict[str, tuple[str, ...]] | None = None,
@@ -151,6 +168,11 @@ def score_fillable(
     the document never fills is a false positive, because the extract step is
     then made to demand a value that is not there; missing one is a false
     negative, because that value can no longer be reached at all.
+
+    Both sides are dotted leaf paths, which is the vocabulary the step is
+    offered. The hierarchy only knows bare property names, so a path is
+    forgiven nothing and ``FILLABLE_NEAR`` reads as ``FILLABLE`` on a corpus
+    that nests.
 
     Scored twice where the vocabulary declares a hierarchy. The strict count
     is unchanged and remains the headline; the lenient one accepts a name the
@@ -169,11 +191,11 @@ def score_fillable(
     strict = [0, 0, 0]
     lenient = [0, 0, 0]
     seen: set[str] = set()
-    for key, names in produced.items():
+    for key, answer in produced.items():
         expected_key = matched.get(key, key)
         seen.add(expected_key)
         want = set(wanted.get(expected_key, ()))
-        got = set(names)
+        got = set(named_in(answer))
         for row, counts in ((strict, _counts(got, want, None)), (lenient, _counts(got, want, hierarchy))):
             row[0] += counts[0]
             row[1] += counts[1]
