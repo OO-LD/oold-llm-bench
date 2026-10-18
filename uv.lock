@@ -1939,6 +1939,7 @@ playground = [
     { name = "panelini" },
     { name = "pytest-playwright" },
     { name = "pyyaml" },
+    { name = "rdflib" },
 ]
 providers = [
     { name = "langchain-anthropic" },
@@ -1973,6 +1974,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pytest-playwright", marker = "extra == 'playground'", specifier = ">=0.7" },
     { name = "pyyaml", marker = "extra == 'playground'", specifier = ">=6.0" },
+    { name = "rdflib", marker = "extra == 'playground'", specifier = ">=7.0" },
 ]
 
 [package.metadata.requires-dev]
