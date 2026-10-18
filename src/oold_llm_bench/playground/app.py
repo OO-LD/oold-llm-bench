@@ -28,6 +28,7 @@ from oold_llm_bench.config.models import entry_for
 from oold_llm_bench.playground.corpora import (
     ALL_CLASSES,
     CORPORA,
+    DEMO_CLASSES,
     SEQUENCE_DOCUMENTS,
     SchemaCorpus,
     catalogue_sets,
@@ -87,6 +88,32 @@ STATE_STYLE = "display:block;white-space:pre;overflow:auto;max-height:190px;font
 Inline because the interface ships no stylesheet: every other read-out is
 plain HTML with a class on it for the tests, and one rule in a file of its own
 would be a second place to look for the look of one element.
+"""
+
+DESCRIBABLE_CLASSES = 60
+"""How many classes may be described before the catalogue is listed instead.
+
+A describing catalogue states each class and the properties it declares, and
+schema.org's larger classes run to well over a thousand tokens apiece. Every
+class described is the whole collection: 906 classes measured 3.8 million
+characters, near a million tokens, against a 200,000 ceiling. The same 906
+listed by name is 16,000 characters. Sixty described is 73,000.
+
+A paste is never trimmed, deliberately, because which classes a pasted
+document needs cannot be known from a placeholder expectation and a count is
+the wrong control for that: the named sets are. So the two defaults meet at a
+request no provider will take, and the honest way out is to keep every class
+on offer and stop describing them, rather than to drop classes the document
+may be about.
+"""
+
+DEMO_SETS = (DEMO_CLASSES,)
+"""The named sets zen mode offers a pasted document.
+
+Not `all`, which is 906 classes and cannot be described, and not the branch
+sets either: Person with Organization, Place and CreativeWork is 427 classes,
+and capping that to twenty-five takes them in alphabetical order and holds
+none of the seven a demonstration needs. Measured.
 """
 
 PROGRESS_MS = 300
@@ -208,10 +235,16 @@ class Playground:
         # reader asks for Person and Organization rather than for a number.
         # Several at once, because a sentence does not stay inside one branch.
         self.sets = catalogue_sets(self.corpus)
+        # Zen replaces `all` and nothing else: a caller who named sets gets
+        # them. `all` is 906 classes, which is the one choice a described
+        # catalogue cannot carry, and zen hides the picker that would fix it.
+        offered = self.options.catalogue_set
+        if zen and tuple(offered) == (ALL_CLASSES,):
+            offered = DEMO_SETS
         self.catalogue_choice = pn.widgets.MultiSelect(
             name="Catalogue (pasted documents)",
             options=[f"{name} ({len(members)})" for name, members in self.sets.items()],
-            value=[self._set_label(name) for name in self.options.catalogue_set if name in self.sets],
+            value=[self._set_label(name) for name in offered if name in self.sets],
             size=8,
             css_classes=["pg-catalogue"],
         )
@@ -389,21 +422,40 @@ class Playground:
     def effective_options(self, task: TaskRecord | None = None) -> Options:
         """The choices as a submission will actually use them.
 
-        Two of the choices are settled past the widget and every read-out of
+        Three of the choices are settled past the widget and every read-out of
         them has to say so, or the interface reports a condition nothing ran.
-        The catalogue trim keeps the classes an expectation names, and a
-        pasted document's expectation is a placeholder, so a paste is never
-        trimmed. A judge is a call, so offline replay never asks one.
+        A judge is a call, so offline replay never asks one. A catalogue past
+        :data:`DESCRIBABLE_CLASSES` is listed rather than described, for the
+        reason that constant gives.
+
+        And the trim: it keeps the classes an expectation names, and a pasted
+        document's expectation is a placeholder, so for a paste asking for
+        every class the count is the wrong control and is dropped. The named
+        sets are the right one. Where a paste names sets, the count is a
+        bound inside a choice somebody made rather than a cut across all 906,
+        so it stands: without it the six demonstration sets come to 427
+        classes, which is past what can be described.
 
         Without a task the trim is left as chosen, because which of the two a
         document is cannot be decided before there is one.
         """
         options = self.current_options()
-        if task is not None and not is_scoreable(task):
+        if task is not None and not is_scoreable(task) and tuple(options.catalogue_set) == (ALL_CLASSES,):
             options = replace(options, catalogue_size=None)
         if self.client_choice.value == REPLAY:
             options = replace(options, judge_model=None)
+        if options.describe_catalogue and self._offered_count(options, task) > DESCRIBABLE_CLASSES:
+            options = replace(options, describe_catalogue=False)
         return options
+
+    def _offered_count(self, options: Options, task: TaskRecord | None) -> int:
+        """How many classes this submission puts in front of the model."""
+        if task is not None and is_scoreable(task):
+            held = len(task.catalogue or ())
+        else:
+            held = len({name for chosen in options.catalogue_set for name in self.sets.get(chosen, ())})
+        limit = options.catalogue_size
+        return held if limit is None else min(held, limit)
 
     def typed(self) -> str:
         """Whatever is in the chat box, which may be nothing at all."""

@@ -2263,6 +2263,67 @@ class TestWhatZenDefaultsTo:
         started = self._started(zen=True, options=Options(judge_model=named))
         assert started.judge_choice.value == named
 
+    def test_zen_offers_a_catalogue_that_can_be_described(self):
+        """`all` is 906 classes. Described, that is near a million tokens,
+        against a 200,000 ceiling, and zen hides the picker that would fix
+        it."""
+        from oold_llm_bench.playground.app import ALL_CLASSES, DEMO_SETS
+
+        started = self._started(zen=True)
+        assert started.chosen_sets() == DEMO_SETS
+        assert self._started().chosen_sets() == (ALL_CLASSES,)
+
+    def test_a_catalogue_that_was_asked_for_is_not_replaced(self):
+        from oold_llm_bench.playground.session import Options
+
+        started = self._started(zen=True, options=Options(catalogue_set=("Person",)))
+        assert started.chosen_sets() == ("Person",)
+
+    def test_the_demonstration_catalogue_is_small_enough_to_describe(self):
+        from oold_llm_bench.playground.app import DESCRIBABLE_CLASSES
+
+        started = self._started(zen=True)
+        task = started._task_for("Andrea works at ExampleCorp in Freiburg.")
+        assert started.effective_options(task).describe_catalogue is True
+        assert started._offered_count(started.effective_options(task), task) <= DESCRIBABLE_CLASSES
+
+
+class TestACatalogueTooLargeToDescribe:
+    """The combination that cannot be sent, in either view.
+
+    A paste is never trimmed, and the default set is every class. Described,
+    that is a request no provider takes. Until the client defaulted to replay
+    nothing ever sent it, so the pair sat there answering from a recording.
+    """
+
+    def _started(self, **kwargs):
+        pytest.importorskip("panel")
+        pytest.importorskip("panelini")
+        from oold_llm_bench.playground.app import Playground
+
+        return Playground(load_schemaorg(), task_count=2, **kwargs)
+
+    def test_describing_is_dropped_where_the_catalogue_is_the_whole_collection(self):
+        started = self._started()
+        task = started._task_for("Andrea works at ExampleCorp.")
+        assert started.current_options().describe_catalogue is True
+        assert started.effective_options(task).describe_catalogue is False
+
+    def test_the_classes_are_still_all_offered(self):
+        """Listed rather than described: a pasted document may be about any
+        of them, so dropping classes would be the worse trade."""
+        started = self._started()
+        task = started._task_for("Andrea works at ExampleCorp.")
+        assert started.effective_options(task).catalogue_set == (ALL_CLASSES,)
+        assert len(task.catalogue or ()) > 100
+
+    def test_a_catalogue_small_enough_is_still_described(self):
+        from oold_llm_bench.playground.session import Options
+
+        started = self._started(options=Options(catalogue_set=("Person", "Product")))
+        task = started._task_for("Andrea bought a kettle.")
+        assert started.effective_options(task).describe_catalogue is True
+
 
 class TestZenFromTheUrl:
     """`?zen=1` on the address, read where `pn.serve` builds the session."""

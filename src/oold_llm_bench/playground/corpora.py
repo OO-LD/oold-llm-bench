@@ -50,6 +50,7 @@ from oold_llm_bench.tasks.models import (
 __all__ = [
     "ALL_CLASSES",
     "CORPORA",
+    "DEMO_CLASSES",
     "NAME_SLOT",
     "SCHEMAS_ENV",
     "MissingSchemas",
@@ -77,6 +78,41 @@ different generations of a corpus.
 
 ALL_CLASSES = "all"
 """The set offering every describable class, and the default for a paste."""
+
+DEMO_CLASSES = "demo"
+"""A hand-picked set, small enough to describe and wide enough to answer with.
+
+The branch sets are the ontology's own, which is what makes them honest and
+also what makes them coarse: CreativeWork is 175 classes and Organization 154,
+so a demonstration asking for both and capping the result to twenty-five gets
+twenty-five in alphabetical order and not one of the classes it needed. That
+is the failure :func:`catalogue_sets` warns about, arrived at from the other
+direction.
+
+So this one is named rather than derived, and the names are the questions a
+demonstration asks: who someone works for, where they live, what a procedure
+consumes and how much of it.
+"""
+
+_DEMO_MEMBERS = (
+    "Person",
+    "Organization",
+    "Place",
+    "HowTo",
+    "Recipe",
+    "HowToStep",
+    "Product",
+    "Substance",
+    "CreativeWork",
+    "Event",
+    "Occupation",
+    "Offer",
+)
+"""What :data:`DEMO_CLASSES` offers, filtered to what a collection holds.
+
+Filtered rather than asserted, because a caller may have loaded a subset and
+a set naming a class that is not there would refuse to build at all.
+"""
 
 CORPORA = ("schemaorg", "wiki-measurements", "wikidata-schemaorg", "linked-articles", "sequence")
 """The task sources the playground offers, default first."""
@@ -469,6 +505,10 @@ def catalogue_sets(corpus: SchemaCorpus) -> dict[str, tuple[str, ...]]:
     two together are the six a sentence about employment needs.
     """
     sets = {ALL_CLASSES: tuple(corpus.catalogue)}
+    held = set(corpus.catalogue)
+    demo = tuple(name for name in _DEMO_MEMBERS if name in held)
+    if demo:
+        sets[DEMO_CLASSES] = demo
     grouped = so.top_level_sets(corpus.classes, corpus.describable)
     for name, members in sorted(grouped.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         sets[name] = members
