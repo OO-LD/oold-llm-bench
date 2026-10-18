@@ -93,6 +93,19 @@ PACKAGE_UNITS = {
 }
 """What a packaged supply is counted in, as against what it contains."""
 
+_PACKAGE_SIZES = (
+    70, 80, 90, 100, 110, 120, 125, 135, 140, 150, 160, 175, 180, 190, 200, 210, 225, 240,
+    250, 265, 275, 290, 300, 315, 330, 340, 355, 375, 390, 400, 420, 440, 455, 470, 500,
+    540, 560, 600, 625, 660, 680, 700, 720, 750, 800, 850, 900, 950, 1000, 1200,
+)  # fmt: skip
+"""What one package holds, in grams or millilitres.
+
+Fifty values and not sixteen. A package size is the widest honest vocabulary
+this corpus has: the units it is counted in are "g" and "ml" and nothing else,
+and the counts are one to six, because that is what a recipe line says. See
+:data:`_INGREDIENTS` for why the width matters at all.
+"""
+
 _UNITS = {
     "dry": ("g", "cups", "tbsp", "tsp", "oz"),
     "wet": ("ml", "cups", "tbsp", "tsp"),
@@ -121,8 +134,75 @@ _INGREDIENTS = (
     ("anaheim chiles", "whole"),
     ("white onion", "whole"),
     ("coriander seed", "dry"),
+    ("smoked sea salt", "dry"),
+    ("muscovado sugar", "dry"),
+    ("buckwheat flour", "dry"),
+    ("semolina", "dry"),
+    ("rye flakes", "dry"),
+    ("pearl barley", "dry"),
+    ("red lentils", "dry"),
+    ("yellow split peas", "dry"),
+    ("pumpkin seeds", "dry"),
+    ("flaked almonds", "dry"),
+    ("pistachio kernels", "dry"),
+    ("desiccated coconut", "dry"),
+    ("cocoa nibs", "dry"),
+    ("instant espresso powder", "dry"),
+    ("ground cardamom", "dry"),
+    ("fennel seed", "dry"),
+    ("nigella seed", "dry"),
+    ("sumac", "dry"),
+    ("dried oregano", "dry"),
+    ("saffron threads", "dry"),
+    ("cream of tartar", "dry"),
+    ("malted milk powder", "dry"),
+    ("grated pecorino", "dry"),
+    ("feta cheese", "dry"),
+    ("rolled oats", "dry"),
+    ("polenta", "dry"),
+    ("panko breadcrumbs", "dry"),
+    ("rice vinegar", "wet"),
+    ("pomegranate molasses", "wet"),
+    ("tahini", "wet"),
+    ("sesame oil", "wet"),
+    ("maple syrup", "wet"),
+    ("buttermilk", "wet"),
+    ("double cream", "wet"),
+    ("coconut milk", "wet"),
+    ("vegetable stock", "wet"),
+    ("dry cider", "wet"),
+    ("white wine vinegar", "wet"),
+    ("worcestershire sauce", "wet"),
+    ("fish sauce", "wet"),
+    ("passata", "wet"),
+    ("sunflower oil", "wet"),
+    ("cold-pressed rapeseed oil", "wet"),
+    ("banana shallots", "whole"),
+    ("romano peppers", "whole"),
+    ("floury potatoes", "whole"),
+    ("globe artichokes", "whole"),
+    ("vine tomatoes", "whole"),
+    ("preserved lemons", "whole"),
+    ("spring onions", "whole"),
+    ("bird's eye chillies", "whole"),
+    ("cavolo nero leaves", "whole"),
+    ("fresh figs", "whole"),
+    ("blood oranges", "whole"),
+    ("quince", "whole"),
+    ("celeriac", "whole"),
+    ("fennel bulbs", "whole"),
+    ("leeks", "whole"),
+    ("free-range eggs", "whole"),
 )
-"""Each material and the kind of measure it takes."""
+"""Each material and the kind of measure it takes.
+
+Seventy-odd and not sixteen, because the wrong-document control is scored on
+the same value triples a model is. Drawing four of sixteen, two documents of
+this corpus shared an ingredient three times in four, and answering some other
+document scored 0.476 of the value F1: half the headline was the grader
+matching a vocabulary rather than a reading. A corpus whose documents are not
+distinguishable cannot measure anything, however carefully it is graded.
+"""
 
 _PROCEDURES = (
     "Chorizo Filling",
@@ -131,7 +211,46 @@ _PROCEDURES = (
     "Standardised Breading",
     "Roasted Pepper Base",
     "Ranchero Sauce",
+    "Almond Frangipane",
+    "Barley Pilaf Base",
+    "Black Garlic Butter",
+    "Brown Butter Crumb",
+    "Buckwheat Blini Batter",
+    "Burnt Onion Puree",
+    "Cardamom Syrup",
+    "Charred Leek Dressing",
+    "Citrus Cure",
+    "Cocoa Streusel",
+    "Confit Shallot Paste",
+    "Coriander Pickle Brine",
+    "Cultured Cream Base",
+    "Dark Caramel Base",
+    "Fennel Pollen Rub",
+    "Fermented Chilli Paste",
+    "Green Herb Oil",
+    "Harissa Base",
+    "Lemon Verbena Infusion",
+    "Malted Loaf Sponge",
+    "Miso Glaze",
+    "Mushroom Duxelles",
+    "Nut Praline",
+    "Olive Tapenade",
+    "Pistachio Marzipan",
+    "Preserved Lemon Paste",
+    "Quince Membrillo",
+    "Rye Sourdough Starter",
+    "Saffron Aioli",
+    "Seeded Cracker Dough",
+    "Smoked Paprika Rub",
+    "Sumac Onion Salad",
+    "Tahini Dressing",
+    "Vanilla Pastry Cream",
 )
+"""Forty and not six, for the reason :data:`_INGREDIENTS` gives.
+
+The procedure's own name is a value triple like any other, and six names over
+thirty documents handed the wrong-document control one free match in six.
+"""
 
 
 @dataclass(frozen=True)
@@ -220,10 +339,10 @@ def draw_supplied(rng: random.Random, n_items: int, packaged: float = 0.5) -> Su
                 Used(
                     key=f"e{index + 2}",
                     name=name,
-                    amount=rng.choice((1, 2, 3)),
+                    amount=rng.choice((1, 2, 3, 4, 5, 6)),
                     unit=rng.choice(PACKAGE_UNITS[kind]),
                     packaged=True,
-                    contains=(rng.choice((200, 250, 400, 500, 750)), "ml" if kind == "wet" else "g"),
+                    contains=(rng.choice(_PACKAGE_SIZES), "ml" if kind == "wet" else "g"),
                 )
             )
         else:
@@ -231,7 +350,7 @@ def draw_supplied(rng: random.Random, n_items: int, packaged: float = 0.5) -> Su
                 Used(
                     key=f"e{index + 2}",
                     name=name,
-                    amount=rng.choice((0.25, 0.5, 1, 2, 3, 4, 8, 12)),
+                    amount=rng.choice((0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 4, 6, 8, 10, 12, 15, 20, 24, 30)),
                     unit=rng.choice(_UNITS[kind]),
                 )
             )
@@ -393,15 +512,25 @@ def generate(
     *,
     count: int,
     seed: int = 0,
-    n_items: int = 4,
+    n_items: int | tuple[int, int] = (3, 6),
     split: Split = Split.DEV,
     describe_slots: bool = False,
 ) -> list[TaskRecord]:
-    """``count`` tasks, reproducible from the seed alone."""
+    """``count`` tasks, reproducible from the seed alone.
+
+    ``n_items`` as a pair draws its own length per document. Held at one
+    length, every document holds the same number of entities and a control
+    answering some other document matches the count for free, which is the
+    entity dimension measuring the generator rather than the model.
+    """
     rng = random.Random(seed)  # noqa: S311 - a reproducible PRNG is the requirement, not a secure one
+
+    def drawn() -> int:
+        return n_items if isinstance(n_items, int) else rng.randint(*n_items)
+
     return [
         task_of(
-            draw_supplied(rng, n_items),
+            draw_supplied(rng, drawn()),
             classes,
             task_id=f"supply-{seed}-{index}",
             split=split,

@@ -2417,9 +2417,13 @@ class TestTheStricterReadingIsOffByDefault:
 
         Read against the collection rather than the fixture, because what the
         gates catch is a container target and a target that is the holder's
-        own ancestor, and the two properties that demonstrate it are real
-        ones: `recipeIngredient` offers an `ItemList`, `value` offers the
-        `StructuredValue` a `QuantitativeValue` already is.
+        own ancestor, and the property that demonstrates it is a real one:
+        `recipeInstructions` offers a container.
+
+        `QuantitativeValue.value` used to demonstrate the second half and no
+        longer can: the profile states its range, so both readings make it a
+        number. That is the point of stating it, and a test that wanted the
+        gate to be the only route would be pinning the defect.
         """
         from oold_llm_bench.playground.corpora import schemas_directory
 
@@ -2427,8 +2431,6 @@ class TestTheStricterReadingIsOffByDefault:
         strict = {cls.name: cls for cls in load_classes(schemas_directory(), strict_readings=True)}
         assert "recipeInstructions" in {link.name for link in loose["Recipe"].own_links}
         assert "recipeInstructions" in {item.name for item in strict["Recipe"].own_nested}
-        assert "value" in {item.name for item in loose["QuantitativeValue"].own_nested}
-        assert "value" in {slot.name for slot in strict["QuantitativeValue"].own_slots}
 
 
 class TestTheStricterReadingOfAnAmbiguousProperty:
@@ -2815,11 +2817,20 @@ class TestTheStricterReadingAgainstTheCollection:
     def test_a_quantitative_values_value_is_the_number_its_description_recommends(self, loose, strict):
         """Embedding the `StructuredValue` it also admits would nest a thing
         inside its own kind, and of the three literals left the description
-        names one."""
-        assert [item.ranges for item in loose["QuantitativeValue"].own_nested if item.name == "value"] == [
-            ("StructuredValue",)
-        ]
-        assert [slot.kind for slot in strict["QuantitativeValue"].own_slots if slot.name == "value"] == [Kind.NUMBER]
+        names one.
+
+        Both readings now, where only the stricter one used to. The loose
+        reading preferred the structured branch, so a measurement had no
+        numeric slot at all and the only number on offer under
+        `supply.requiredQuantity` was `minValue`; the profile states the
+        range schema.org's own entry recommends, and the rule is no longer
+        what this depends on.
+        """
+        for reading in (loose, strict):
+            assert [slot.kind for slot in reading["QuantitativeValue"].own_slots if slot.name == "value"] == [
+                Kind.NUMBER
+            ]
+            assert "value" not in {item.name for item in reading["QuantitativeValue"].own_nested}
 
     def test_a_recipes_nutrition_stays_the_object_it_only_ever_was(self, loose, strict):
         """One reading offered, so the rule has nothing to decide."""
@@ -3017,13 +3028,17 @@ class TestAnEmbeddedObjectHoldsWhatItInherits:
         quantity = self._supply(2)["requiredQuantity"].get("properties") or {}
         assert {"unitCode", "unitText", "minValue", "maxValue"} <= set(quantity)
 
-    def test_the_amount_itself_needs_the_stricter_reading(self):
-        """Loose takes `QuantitativeValue.value` as an embedded
-        `StructuredValue`, since schema.org gives it four ranges and the
-        loose rule prefers the embedding."""
+    def test_the_amount_itself_is_offered_under_either_reading(self):
+        """It used to need the stricter one, and that cost the corpus its point.
+
+        schema.org gives `value` four ranges and the loose rule prefers the
+        embedding, so a quantity had no numeric slot and a procedure needing
+        four ounces of something was written as a lower bound of four. The
+        profile states the range schema.org's own entry recommends.
+        """
         loose = self._supply(2)["requiredQuantity"].get("properties") or {}
         strict = self._supply(2, strict=True)["requiredQuantity"].get("properties") or {}
-        assert "value" not in loose
+        assert "value" in loose
         assert "value" in strict
 
     def test_the_thing_supplied_is_still_reachable_beside_it(self):
