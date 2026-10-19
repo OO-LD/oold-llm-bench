@@ -625,7 +625,21 @@ class GraphState:
     so a score still counts what was answered; only the picture is one graph.
     """
 
-    def __init__(self, judge: Judge | None = None, *, auto_merge_exact_match: bool = True) -> None:
+    def __init__(
+        self,
+        judge: Judge | None = None,
+        *,
+        auto_merge_exact_match: bool = True,
+        value_classes: frozenset[str] = frozenset(),
+    ) -> None:
+        self.value_classes = value_classes
+        """Classes the profile writes inside another, which have no identity.
+
+        Supplied by the caller and not derived here, for the reason
+        :attr:`~oold_llm_bench.corpus.schemaorg.SchemaClass.written_inside`
+        gives: it is a preference a profile states, two profiles disagree
+        about it, and a graph that decided it for itself would be deciding
+        against whichever profile actually ran."""
         self.nodes: dict[str, Node] = {}
         self.edges: dict[tuple[str, str, str], Edge] = {}
         self.turn = 0
@@ -732,7 +746,7 @@ class GraphState:
 
             merged, unclear = (
                 self._compare(key, node, candidates, diff, graph.edges.values())
-                if node.kind == "entity"
+                if node.kind == "entity" and not self._without_identity(node)
                 else (None, [])
             )
             if merged is not None:
@@ -765,10 +779,34 @@ class GraphState:
             free = key if node.kind == "missing" else _short_uuid()
             mapping[key] = free
             taken.add(free)
-            if node.kind == "entity":
+            if node.kind == "entity" and not self._without_identity(node):
                 candidates[free] = node
             deferred.extend(Edge(source=free, target=other, label=CLOSE_MATCH, kind="closeMatch") for other in unclear)
         return mapping, deferred
+
+    def _without_identity(self, node: Node) -> bool:
+        """Whether this node's class is one the profile writes inside another.
+
+        A `HowToSupply` is not a thing that can be the same thing as another
+        `HowToSupply`: it is the fact that one procedure needs some amount of
+        one ingredient, and two of them are two facts however alike they read.
+        The same holds for a `QuantitativeValue` and a `Mass`, which is how
+        much of something and not a something.
+
+        Asked anyway, the judge answered what it was asked. One pancake recipe
+        produced `ca01fe00 closeMatch ebc37c81` and `cea9310c closeMatch
+        ebc37c81`, three supplies of one procedure declared possibly the same,
+        and `2ae897c2 closeMatch 44b16c6b` between two masses whose only
+        content is a number and the string "g". Every one of those cost a
+        call, and every one of them put a question on screen that has no
+        answer: the user is asked to decide whether 150 ml is 200 g.
+
+        Read from the profile and not from :attr:`Node.nested`, which records
+        where a node was written rather than whether it has identity. A
+        `Product` written inside a supply is still a product, and two mentions
+        of it are a question worth asking.
+        """
+        return bool(node.class_path and node.class_path in self.value_classes)
 
     def _compare(
         self,
