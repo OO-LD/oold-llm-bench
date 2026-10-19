@@ -14,20 +14,24 @@ from types import SimpleNamespace
 
 import pytest
 
+from oold_llm_bench.corpus.schemaorg import Kind, Link, Nested, SchemaClass, Slot
 from oold_llm_bench.grading.triples import Reference, TripleSet, make_triple
 from oold_llm_bench.playground.ask import (
     ACTION_SCHEMA,
     ANSWERED,
     CLIENT_FAILED,
+    MAX_HISTORY,
     REPEATED,
     ROUND_LIMIT,
     UNREADABLE,
+    Asked,
     Round,
     ask,
     build_messages,
     project,
     sparql_query,
 )
+from oold_llm_bench.playground.corpora import declared_properties
 from oold_llm_bench.playground.graph import Edge, GraphState, build_graph
 from oold_llm_bench.playground.identity import CLOSE_MATCH
 
@@ -63,8 +67,8 @@ def drawn(**kwargs) -> GraphState:
     return state
 
 
-def rows_of(state: GraphState, query: str, **kwargs) -> list[dict[str, str]]:
-    found = sparql_query(project(state), query, **kwargs)
+def rows_of(state: GraphState, query: str, *, vocabulary=None, **kwargs) -> list[dict[str, str]]:
+    found = sparql_query(project(state, vocabulary), query, **kwargs)
     assert found.error is None, found.error
     return list(found.rows)
 
@@ -86,11 +90,11 @@ class TestProjection:
         assert found == [{"s": f"urn:oold:{node_id(state, 'ExampleCorp')}"}]
 
     def test_a_value_is_a_plain_literal_under_the_spelling_triples_key_it(self):
-        """The graph keys a property normalised, so the projection does too.
+        """With no vocabulary to read the declared name out of, the key is it.
 
-        A model that guesses `schema:jobTitle` gets no rows and has to ask the
-        graph what it holds, which is why the prompt says so rather than
-        leaving it to be discovered one empty result at a time.
+        The fallback and not the intent: a projection handed what the schema
+        declares mints `schema:jobTitle`, which is what
+        `TestTheNameAPropertyIsProjectedUnder` holds it to.
         """
         state = drawn()
         assert rows_of(state, "SELECT ?title WHERE { ?s schema:job_title ?title }") == [{"title": "Curator"}]
@@ -222,6 +226,144 @@ class TestProjection:
         assert "| label |" in text
         assert "| Andrea |" in text
         assert Round(query="SELECT ?s WHERE { ?s a schema:Movie }").render().endswith("No rows.")
+
+
+SCHEMA_ORG = {
+    "job_title": "jobTitle",
+    "works_for": "worksFor",
+    "required_quantity": "requiredQuantity",
+    "unit_text": "unitText",
+    "name": "name",
+    "item": "item",
+    "supply": "supply",
+    "value": "value",
+}
+"""What `declared_properties` reads off a collection, for the terms used here.
+
+Written out rather than loaded, because the projection is the half of the
+module that needs no corpus and a test of it should not need a generated
+schema module on disk either.
+"""
+
+
+DESCRIBED = """- Person
+  A human being.
+  extends: Thing
+  name (text)
+  jobTitle (text)
+  worksFor -> Organization"""
+"""One catalogue entry as the extraction prompt renders it."""
+
+BRACKETED = """- APIReference
+  Reference documentation for application programming interfaces (APIs).
+  extends: TechArticle
+  assemblyVersion (text)"""
+"""An entry whose description carries a bracket, as schema.org's own does."""
+
+
+def supplied() -> GraphState:
+    """A procedure, one supply, and how much of the thing the supply is."""
+    answer = TripleSet(
+        triples=frozenset({
+            make_triple("p1", "name", "Pancakes"),
+            make_triple("p1", "supply", Reference(key="s1")),
+            make_triple("s1", "item", "flour"),
+            make_triple("s1", "requiredQuantity", Reference(key="q1")),
+            make_triple("q1", "value", "150"),
+            make_triple("q1", "unitText", "g"),
+        }),
+        classes={"p1": "HowTo", "s1": "HowToSupply", "q1": "QuantitativeValue"},
+        provenance={},
+    )
+    state = GraphState()
+    state.update(build_graph(answer))
+    return state
+
+
+HOW_MUCH = """SELECT ?item ?reqVal WHERE {
+  ?supply schema:item ?item .
+  OPTIONAL { ?supply schema:requiredQuantity ?req . ?req schema:value ?reqVal . }
+}"""
+"""A question in schema.org's own vocabulary, as one was actually written."""
+
+
+class TestTheNameAPropertyIsProjectedUnder:
+    """schema.org declares `requiredQuantity`; the graph holds it folded.
+
+    Everything downstream of the grader keys a property through
+    `normalise_property`, which is right for comparing two answers and wrong
+    for a vocabulary: minting the term from the key gave
+    `https://schema.org/required_quantity`, which schema.org does not have. A
+    query written against the real term bound nothing and raised nothing, and
+    an OPTIONAL that matches nothing cannot be told from a value that is not
+    there.
+    """
+
+    def test_a_declared_property_is_minted_under_its_own_name(self):
+        state = drawn()
+        found = rows_of(state, "SELECT ?title WHERE { ?s schema:jobTitle ?title }", vocabulary=SCHEMA_ORG)
+        assert found == [{"title": "Curator"}]
+        assert rows_of(state, "SELECT ?title WHERE { ?s schema:job_title ?title }", vocabulary=SCHEMA_ORG) == []
+
+    def test_an_edge_is_named_the_same_way_a_value_is(self):
+        """The two are minted in different places and were wrong in both."""
+        found = rows_of(drawn(), "SELECT ?t WHERE { ?f schema:worksFor ?t }", vocabulary=SCHEMA_ORG)
+        assert len(found) == 1
+        assert rows_of(drawn(), "SELECT ?t WHERE { ?f schema:works_for ?t }", vocabulary=SCHEMA_ORG) == []
+
+    def test_a_single_word_property_is_what_it_always_was(self):
+        """Normalisation leaves one word alone, which is why `supply`, `item`
+        and `name` matched all along and every two-word property missed."""
+        assert rows_of(drawn(), 'SELECT ?s WHERE { ?s schema:name "Andrea" }', vocabulary=SCHEMA_ORG) != []
+
+    def test_a_property_the_schema_does_not_declare_keeps_the_key(self):
+        """An answer may write a property no class has, and a camel-case term
+        invented for it would be this module guessing instead of the model."""
+        partial = {"works_for": "worksFor"}
+        assert rows_of(drawn(), "SELECT ?t WHERE { ?s schema:job_title ?t }", vocabulary=partial) == [{"t": "Curator"}]
+
+    def test_the_query_that_bound_nothing_now_returns_the_quantity(self):
+        assert rows_of(supplied(), HOW_MUCH, vocabulary=SCHEMA_ORG) == [{"item": "flour", "reqVal": "150"}]
+
+    def test_the_same_query_binds_nothing_without_the_vocabulary(self):
+        """The failure as it was: rows, no error, and an empty cell where the
+        graph plainly holds the value."""
+        assert rows_of(supplied(), HOW_MUCH) == [{"item": "flour", "reqVal": ""}]
+
+    def test_the_prompt_says_which_spelling_the_graph_holds(self):
+        pytest.importorskip("oold.agent.client")
+        system = build_messages("q")[0].content
+        assert "schema:requiredQuantity" in system
+        assert "never schema:worksFor" not in system
+
+
+class TestTheVocabularyReadOffACollection:
+    """The map from the key a graph holds back to the declared name."""
+
+    def declaring(self, *names: str) -> list[SchemaClass]:
+        """One class declaring these properties as literal slots."""
+        return [SchemaClass(name="Thing", slots=tuple(Slot(name=name, kind=Kind.TEXT) for name in names))]
+
+    def test_a_property_is_keyed_by_its_normalised_form(self):
+        assert declared_properties(self.declaring("requiredQuantity")) == {"required_quantity": "requiredQuantity"}
+
+    def test_links_and_embedded_objects_are_read_as_well(self):
+        """A property is one of three things and all three are queryable."""
+        held = [
+            SchemaClass(
+                name="HowTo",
+                slots=(Slot(name="totalTime", kind=Kind.TEXT),),
+                links=(Link(name="recipeIngredient", ranges=("ItemList",)),),
+                nested=(Nested(name="nutritionInformation", ranges=("NutritionInformation",)),),
+            )
+        ]
+        assert set(declared_properties(held)) == {"total_time", "recipe_ingredient", "nutrition_information"}
+
+    def test_two_declared_names_that_fold_together_are_left_out(self):
+        """One of the two would be wrong on every row of the other, so the
+        projection keeps the folded key and no query is answered under a name
+        that means something else."""
+        assert declared_properties(self.declaring("unitText", "unit_text")) == {}
 
 
 def reply(action: dict[str, str], *, parsed: bool = False):
@@ -370,30 +512,53 @@ class TestPrompt:
     def _agent_installed(self):
         pytest.importorskip("oold.agent.client")
 
-    def test_the_catalogue_is_shown_as_the_extraction_prompt_renders_it(self):
-        described = SimpleNamespace(catalogue=("Person", "Movie"), catalogue_text=("- Person: a person",))
+    def test_the_catalogue_is_shown_as_terms_and_not_as_the_extraction_prose(self):
+        """The extraction's catalogue says what a class is, for choosing one.
+        A question is written against a store, so what it needs is the name
+        the store matches and the prefix it is under."""
+        described = SimpleNamespace(catalogue=("Person", "Movie"), catalogue_text=(DESCRIBED,))
+        system = build_messages("q", enforcement=described, vocabulary=SCHEMA_ORG)[0].content
+        assert "- schema:Person: schema:name, schema:jobTitle, schema:worksFor" in system
+        assert "a human being" not in system
+
+    def test_a_class_description_is_not_read_as_a_property(self):
+        """It has a bracket in it too. Only a line whose first token is an
+        identifier followed by one declares anything."""
+        system = build_messages("q", enforcement=SimpleNamespace(catalogue=None, catalogue_text=(BRACKETED,)))[
+            0
+        ].content
+        assert "- schema:APIReference: schema:assembly_version" in system
+        assert "Reference documentation" not in system
+
+    def test_a_catalogue_with_no_entries_is_the_class_names_as_terms(self):
         bare = SimpleNamespace(catalogue=("Person", "Movie"), catalogue_text=None)
-        system = build_messages("q", enforcement=described)[0].content
-        assert "- Person: a person" in system
-        assert "- Person: a person" not in build_messages("q", enforcement=bare)[0].content
-        assert "- Movie" in build_messages("q", enforcement=bare)[0].content
+        system = build_messages("q", enforcement=bare)[0].content
+        assert "- schema:Person" in system
+        assert "- schema:Movie" in system
 
     def test_the_entries_are_read_off_a_real_enforcement_condition(self):
         """A stand-in carrying the two attributes this module reads would pass
         whatever the agent package had called them."""
         from oold.agent.enforcement import arm
 
-        condition = arm("catalog-flat-enforced", ("Person", "Organization"))
-        assert "- Person" in build_messages("q", enforcement=condition)[0].content
-        described = condition.with_catalogue_text(("- Person: a human being", "- Organization: a company"))
-        assert "- Person: a human being" in build_messages("q", enforcement=described)[0].content
+        condition = arm("catalog-flat-enforced", ("Person",))
+        assert "- schema:Person" in build_messages("q", enforcement=condition)[0].content
+        described = condition.with_catalogue_text((DESCRIBED,))
+        assert "- schema:Person: schema:name" in build_messages("q", enforcement=described)[0].content
 
     def test_nothing_offered_means_no_catalogue_section(self):
         """A no-catalog arm shows the extraction no class list, and a question
         about what that arm produced is not the place to hand one over."""
-        assert "classes the extraction was offered" not in build_messages("q")[0].content
+        assert "the extraction was offered" not in build_messages("q")[0].content
         offerless = SimpleNamespace(catalogue=None, catalogue_text=None)
-        assert "classes the extraction was offered" not in build_messages("q", enforcement=offerless)[0].content
+        assert "the extraction was offered" not in build_messages("q", enforcement=offerless)[0].content
+
+    def test_the_prefixes_are_written_out(self):
+        """A query in the chat runs because the projection binds them, which
+        makes every query in there one that runs nowhere else."""
+        system = build_messages("q")[0].content
+        assert "PREFIX schema: <https://schema.org/>" in system
+        assert "PREFIX oold: <urn:oold:term:>" in system
 
     def test_the_prompt_states_what_is_left_of_the_budget(self):
         """The loop stops at the limit answered or not, so a model that is not
@@ -407,3 +572,97 @@ class TestPrompt:
         messages = build_messages("Who works for whom?")
         assert messages[1].role == "user"
         assert messages[1].content == "Who works for whom?"
+
+
+def exchange(question: str, answer: str | None, *rounds: Round) -> Asked:
+    """One finished question, as the chat holding the conversation keeps it."""
+    return Asked(question=question, rounds=list(rounds), answer=answer, stop=ANSWERED if answer else ROUND_LIMIT)
+
+
+SUPPLIES = "SELECT ?item ?amount WHERE { ?s schema:supply ?i . ?i schema:name ?item ; schema:amount ?amount }"
+
+
+class TestTheConversationAQuestionIsAskedIn:
+    """A follow-up, which is a question about the question before it.
+
+    What the earlier turns carry is not only the words: "the one with 200 g"
+    resolves out of the rows an earlier query returned or it does not resolve
+    at all, so the queries and their rows are in the history beside the
+    answers.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _agent_installed(self):
+        pytest.importorskip("oold.agent.client")
+
+    def test_an_earlier_question_is_replayed_as_the_turns_it_was(self):
+        past = exchange("What does it need?", "Flour and water.", Round(query=PERSON, rows=({"label": "Andrea"},)))
+        messages = build_messages("And how much of it?", history=[past])
+        assert [message.role for message in messages] == ["system", "user", "assistant", "user", "assistant", "user"]
+        assert messages[1].content == "What does it need?"
+        assert json.loads(messages[2].content)["sparql"] == PERSON
+        assert json.loads(messages[3].content)["rows"] == [{"label": "Andrea"}]
+        assert json.loads(messages[4].content) == {"action": "answer", "sparql": "", "answer": "Flour and water."}
+
+    def test_the_question_being_asked_is_the_last_turn(self):
+        past = exchange("What does it need?", "Flour and water.")
+        messages = build_messages("And how much of it?", history=[past])
+        assert messages[-1].role == "user"
+        assert messages[-1].content == "And how much of it?"
+
+    def test_the_rows_a_follow_up_points_at_are_still_there(self):
+        """ "The one with 200 g" is in the rows and nowhere else: the answer
+        said flour and water, and which of them weighed what was in the
+        result the answer was written from."""
+        rows = ({"item": "flour", "amount": "200 g"}, {"item": "water", "amount": "120 ml"})
+        past = exchange("What does it need?", "Flour and water.", Round(query=SUPPLIES, rows=rows))
+        sent = "".join(message.content for message in build_messages("The one with 200 g?", history=[past]))
+        assert "200 g" in sent and "flour" in sent
+
+    def test_a_question_that_reached_no_answer_is_not_replayed(self):
+        """A loop that stopped without answering is a model circling, and the
+        circle in front of the next question invites the same one."""
+        gave_up = exchange("What does it need?", None, Round(query=PERSON, rows=({"label": "Andrea"},)))
+        messages = build_messages("And how much of it?", history=[gave_up])
+        assert [message.role for message in messages] == ["system", "user"]
+        assert PERSON not in messages[1].content
+
+    def test_only_the_last_few_exchanges_are_replayed(self):
+        """The bound is on the prompt, not on what the chat remembers. An
+        exchange that spent its whole budget is about 24,600 characters of
+        rows, so every question ever asked would grow without limit."""
+        held = [exchange(f"question {index}", f"answer {index}") for index in range(MAX_HISTORY + 2)]
+        asked = [message.content for message in build_messages("now?", history=held) if message.role == "user"]
+        assert asked == [f"question {index}" for index in range(2, MAX_HISTORY + 2)] + ["now?"]
+
+    def test_the_history_can_be_switched_off(self):
+        held = [exchange("What does it need?", "Flour and water.")]
+        assert len(build_messages("now?", history=held, max_history=0)) == 2
+
+    def test_the_round_budget_is_this_question_s_own(self):
+        """A follow-up gets its own queries. Counting the earlier ones would
+        have the second question in a conversation starting out of budget."""
+        past = exchange("What does it need?", "Flour.", Round(query=PERSON), Round(query=ORGANISATION))
+        system = build_messages("And how much?", history=[past], max_rounds=6)[0].content
+        assert "Queries left for this question: 6" in system
+
+    def test_the_loop_sends_the_conversation_from_the_first_call(self):
+        client = FakeClient(reply(answer_action("One kilo.")))
+        past = exchange("What does it need?", "Flour.", Round(query=SUPPLIES, rows=({"item": "flour"},)))
+        asked = ask("And how much of it?", drawn(), client, history=[past])
+        assert asked.answer == "One kilo."
+        assert [message.role for message in client.sent[0]] == [
+            "system",
+            "user",
+            "assistant",
+            "user",
+            "assistant",
+            "user",
+        ]
+
+    def test_the_history_is_read_and_never_written(self):
+        """One exchange is the loop's; what becomes of it belongs to whoever
+        is holding the conversation."""
+        held = [exchange("What does it need?", "Flour.")]
+        ask("And how much?", drawn(), FakeClient(reply(answer_action("One kilo."))), history=held)
+        assert len(held) == 1

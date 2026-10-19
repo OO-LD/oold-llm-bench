@@ -24,7 +24,8 @@ reader's own search into the picture they are searching.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -32,6 +33,7 @@ from urllib.parse import quote
 from rdflib import RDF, RDFS, SKOS, Literal, Namespace, URIRef
 from rdflib import Graph as RdfGraph
 
+from oold_llm_bench.grading.triples import normalise_property
 from oold_llm_bench.playground.graph import ASSERTED_KINDS, GraphState, Node
 
 if TYPE_CHECKING:
@@ -41,6 +43,7 @@ __all__ = [
     "ACTION_SCHEMA",
     "ANSWERED",
     "CLIENT_FAILED",
+    "MAX_HISTORY",
     "MAX_ROUNDS",
     "MAX_ROWS",
     "NODE",
@@ -103,6 +106,22 @@ mostly labels, which would spend on one careless query the context the
 question needs.
 """
 
+MAX_HISTORY = 3
+"""Earlier questions a follow-up is answered in the context of.
+
+The rows go into the prompt with the queries, because they are what a
+follow-up points at: "the one with 200 g" resolves out of the rows or not at
+all. That makes an exchange expensive. Measured, one query returning the full
+:data:`MAX_ROWS` is about 4,100 characters of rows, so an exchange that spent
+all :data:`MAX_ROUNDS` queries is about 24,600 and three of them about 74,000,
+beside a described catalogue that can be 73,000 on its own.
+
+Three and not one, because a chain of follow-ups is what a person asks: a
+question, what it did not cover, and what that turned up. Three and not ten,
+because a question ten back was put to a graph several folds ago, and the rows
+it came back with are no longer what the graph holds.
+"""
+
 ANSWERED = "answer"
 ROUND_LIMIT = "round limit"
 REPEATED = "repeated query"
@@ -134,19 +153,34 @@ _SHAPE = (
 _PROJECTION = """The graph is the extraction as it stands, projected to RDF:
 - a node is <urn:oold:ID>, where ID is the id the session gave it
 - the class an answer claimed is rdf:type, under schema:
-- a property is schema: too, spelled as the triples key it: lower case with underscores, so schema:works_for
-  and never schema:worksFor
+- a property is schema: too, under the name the schema declares for it, so schema:requiredQuantity
+- a property the schema does not declare keeps the spelling the answer wrote, which is lower case with
+  underscores: schema:works_for
 - rdfs:label is what the picture calls the node, skos:altLabel what the document called it
 - a link between two entities is a schema: property whose object is another node
 - skos:closeMatch joins two nodes a person has not yet decided are one thing
 - oold:kind is "entity" for something an answer reported and "missing" for something a link named and no
   answer ever reported
-- schema:, rdf:, rdfs:, skos: and oold: are bound already, so no PREFIX line is needed
 
-Ask the graph what it holds rather than assuming a spelling: a property name is whatever the answer
-wrote, and an entity may carry a class, no class, or one nothing else uses."""
+Ask the graph what it holds rather than assuming it: an answer may have written a property no class
+declares, and an entity may carry a class, no class, or one nothing else uses."""
 
-_CATALOGUE = "The classes the extraction was offered, which is not what it used:"
+_BINDINGS = "These prefixes are bound on the graph, so a query runs without declaring them:\n" + "\n".join(
+    f"PREFIX {prefix}: <{namespace}>" for prefix, namespace in PREFIXES.items()
+)
+"""The bindings written out, rather than named and left to be guessed.
+
+The graph answers a query that declares no prefix because
+:func:`project` binds them on it, which makes every query in the chat one that
+does not run anywhere else. A reader copying one into a triple store needs
+these five lines, and a model asked to write schema.org is owed the namespace
+it is writing against.
+"""
+
+_CATALOGUE = (
+    "The vocabulary the extraction was offered, in the spelling the graph holds it under. "
+    "What was offered is not what an answer used:"
+)
 
 _BUDGET = "Queries left for this question: {left}. One query returns at most {rows} rows."
 """What is left rather than what was granted.
@@ -255,7 +289,7 @@ class Asked:
         return self.answer is not None
 
 
-def project(state: GraphState) -> RdfGraph:
+def project(state: GraphState, vocabulary: Mapping[str, str] | None = None) -> RdfGraph:
     """The drawn graph as RDF, which is the form a question can be put to.
 
     Entities and the placeholders a link named, their literals, and the edges
@@ -270,10 +304,20 @@ def project(state: GraphState) -> RdfGraph:
     ``closeMatch`` is the session's verdict about two of them; here the
     session is exactly what is being asked about, and "which entities might be
     the same thing" is a question a reader has.
+
+    ``vocabulary`` maps a graph's property key back to the name the schema
+    declares, and is a plain mapping rather than a collection to read it out
+    of: the projection is the half of this module that needs no model, no
+    interface and no corpus, and asking it for a
+    :class:`~oold_llm_bench.playground.corpora.SchemaCorpus` would mean a
+    generated schema module on disk to project five triples in a test.
+    :func:`~oold_llm_bench.playground.corpora.declared_properties` builds one
+    from a loaded collection.
     """
     graph = RdfGraph()
     for prefix, namespace in PREFIXES.items():
         graph.bind(prefix, namespace)
+    declared = vocabulary or {}
 
     for node in state.nodes.values():
         if node.kind not in ("entity", "missing"):
@@ -284,18 +328,35 @@ def project(state: GraphState) -> RdfGraph:
             graph.add((subject, RDFS.label, Literal(node.label)))
         if node.class_path:
             graph.add((subject, RDF.type, SCHEMA[quote(node.class_path, safe="")]))
-        for predicate, value in _literals_of(node):
+        for predicate, value in _literals_of(node, declared):
             graph.add((subject, predicate, Literal(value)))
 
     for edge in state.edges.values():
         if edge.kind == "closeMatch":
             graph.add((_iri(edge.source), SKOS.closeMatch, _iri(edge.target)))
         elif edge.kind in ASSERTED_KINDS:
-            graph.add((_iri(edge.source), SCHEMA[quote(edge.label, safe="")], _iri(edge.target)))
+            graph.add((_iri(edge.source), _property(edge.label, declared), _iri(edge.target)))
     return graph
 
 
-def _literals_of(node: Node) -> list[tuple[URIRef, str]]:
+def _property(key: str, declared: Mapping[str, str]) -> URIRef:
+    """One property as a term, under the name the schema declares for it.
+
+    The graph keys a property the way the grader does, which folds case and
+    separators, so ``requiredQuantity`` is held as ``required_quantity`` and
+    minting the term from the key gave ``https://schema.org/required_quantity``:
+    a term schema.org does not have. A query written in schema.org's own
+    vocabulary then bound nothing and raised nothing, which in SPARQL reads as
+    the graph not holding the value rather than as the name being wrong.
+
+    A key the vocabulary does not declare keeps its spelling. An answer is
+    free to write a property no class has, and inventing a camel-case term for
+    it would be this module guessing at a name instead of the model.
+    """
+    return SCHEMA[quote(declared.get(key, key), safe="")]
+
+
+def _literals_of(node: Node, declared: Mapping[str, str]) -> list[tuple[URIRef, str]]:
     """One node's values as predicates and strings.
 
     A ``missing`` node contributes none. What it holds is this module's own
@@ -314,7 +375,7 @@ def _literals_of(node: Node) -> list[tuple[URIRef, str]]:
     for key, value in node.data.items():
         if key in _SKIPPED_KEYS:
             continue
-        predicate = SKOS.altLabel if key == "mention" else SCHEMA[quote(key, safe="")]
+        predicate = SKOS.altLabel if key == "mention" else _property(key, declared)
         for item in value if isinstance(value, list) else [value]:
             text = str(item).strip()
             if text:
@@ -395,30 +456,55 @@ def build_messages(
     rounds: Sequence[Round] = (),
     *,
     enforcement: Any = None,
+    history: Sequence[Asked] = (),
+    vocabulary: Mapping[str, str] | None = None,
     max_rounds: int = MAX_ROUNDS,
     max_rows: int = MAX_ROWS,
+    max_history: int = MAX_HISTORY,
 ) -> list[Message]:
     """The turns one round of the loop sends.
 
     The catalogue is taken off the enforcement condition the extraction ran
     under, entries first and bare identifiers as the fallback, which is what
-    :func:`oold.agent.prompts.build_messages` does with the same object. The
-    section heading is this module's own, because that one tells a model to
-    choose a class for each entity and here nothing is being classified.
+    :func:`oold.agent.prompts.build_messages` does with the same object. It is
+    rendered as terms rather than as that prose, because the question this
+    prompt asks is which names a query may use: see :func:`_catalogue_section`.
 
     The history is replayed as turns rather than folded into one message: the
     model's own action and the rows it got back are what a provider caches a
     prefix of, and a single rewritten message changes on every round.
+
+    ``history`` is the questions this chat asked before, in the same turns:
+    the question, every query it spent with its rows, and the answer it
+    reached. Only the ones that reached an answer, and only the last
+    :data:`MAX_HISTORY` of those. A question that ran out of rounds is a model
+    circling, and replaying the circle in front of the next question invites
+    the same one.
     """
     from oold.agent.client import Message
 
-    sections = [_TASK, _SHAPE, _PROJECTION]
-    catalogue = _catalogue_section(enforcement)
+    sections = [_TASK, _SHAPE, _PROJECTION, _BINDINGS]
+    catalogue = _catalogue_section(enforcement, vocabulary or {})
     if catalogue:
         sections.append(catalogue)
     sections.append(_BUDGET.format(left=max(max_rounds - len(rounds), 0), rows=max_rows))
 
-    messages = [Message(role="system", content="\n\n".join(sections)), Message(role="user", content=question)]
+    messages = [Message(role="system", content="\n\n".join(sections))]
+    answered = [past for past in history if past.answer is not None]
+    for past in answered[-max_history:] if max_history > 0 else []:
+        messages.append(Message(role="user", content=past.question))
+        messages += _replayed(past.rounds)
+        finished = {"action": "answer", "sparql": "", "answer": past.answer}
+        messages.append(Message(role="assistant", content=json.dumps(finished, ensure_ascii=False)))
+    messages.append(Message(role="user", content=question))
+    return messages + _replayed(rounds)
+
+
+def _replayed(rounds: Sequence[Round]) -> list[Message]:
+    """The queries of one question and what the graph answered, as turns."""
+    from oold.agent.client import Message
+
+    messages: list[Message] = []
     for round_ in rounds:
         action = {"action": "query", "sparql": round_.query, "answer": ""}
         messages.append(Message(role="assistant", content=json.dumps(action, ensure_ascii=False)))
@@ -426,21 +512,68 @@ def build_messages(
     return messages
 
 
-def _catalogue_section(enforcement: Any) -> str | None:
-    """The offered classes as the extraction prompt renders them.
+_TERM_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(\(|->)")
+"""A catalogue entry's property lines, which are a name and then its type.
 
-    Read by attribute, so this module does not import the agent package to
-    print a list of strings and a caller with nothing to offer passes nothing.
+Strict about the name, so a class description is not read as a property:
+``Reference documentation for application programming interfaces (APIs).``
+has a bracket in it too, and only a line whose first token is an identifier
+followed by one is a declaration.
+"""
+
+
+def _catalogue_section(enforcement: Any, declared: Mapping[str, str]) -> str | None:
+    """The offered vocabulary as terms a query can be written in.
+
+    Not as the extraction prompt renders it, which is what this was. That
+    prose is written for choosing a class for an entity; here the model is
+    writing SPARQL against a store, and what it needs is which names it may
+    put in a query and how they are spelled there. Shown ``requiredQuantity``
+    in prose while the store held ``required_quantity``, a correct query bound
+    nothing and said nothing about why, which is the same failure from the
+    other end.
+
+    Read off the extraction's own catalogue and not off a second list, so what
+    the question is told was offered is what was offered. Read by attribute,
+    so this module does not import the agent package to print a list of
+    strings, and a caller with nothing to offer passes nothing.
     """
     if enforcement is None:
         return None
+    entries = getattr(enforcement, "catalogue_text", None)
     catalogue = getattr(enforcement, "catalogue", None)
-    entries = getattr(enforcement, "catalogue_text", None) or (
-        tuple(f"- {name}" for name in catalogue) if catalogue else ()
-    )
-    if not entries:
+    if entries:
+        lines = [_entry_terms(entry, declared) for entry in entries]
+    elif catalogue:
+        lines = [f"- {_class_term(name)}" for name in catalogue]
+    else:
         return None
-    return f"{_CATALOGUE}\n" + "\n".join(entries)
+    return f"{_CATALOGUE}\n" + "\n".join(lines)
+
+
+def _entry_terms(entry: str, declared: Mapping[str, str]) -> str:
+    """One described class as its own term and the terms it declares."""
+    lines = entry.splitlines()
+    head = lines[0].strip().removeprefix("- ") if lines else ""
+    name = head.split(":", 1)[0].split()[0] if head.split() else ""
+    found = [match.group(1) for line in lines[1:] if (match := _TERM_LINE.match(line.strip()))]
+    terms = ", ".join(_property_term(prop, declared) for prop in dict.fromkeys(found))
+    return f"- {_class_term(name)}" + (f": {terms}" if terms else "")
+
+
+def _class_term(name: str) -> str:
+    return _short(SCHEMA[quote(name, safe="")])
+
+
+def _property_term(name: str, declared: Mapping[str, str]) -> str:
+    """One declared property as the graph holds it.
+
+    Through the same two steps the projection mints a term with, so the list
+    cannot say one spelling while the store holds another: the name is folded
+    the way the graph keys it, then given back whatever the vocabulary
+    declares for that key.
+    """
+    return _short(_property(normalise_property(name), declared))
 
 
 def ask(
@@ -449,8 +582,11 @@ def ask(
     client: ChatClient,
     *,
     enforcement: Any = None,
+    history: Sequence[Asked] = (),
+    vocabulary: Mapping[str, str] | None = None,
     max_rounds: int = MAX_ROUNDS,
     max_rows: int = MAX_ROWS,
+    max_history: int = MAX_HISTORY,
     strict: bool = True,
 ) -> Asked:
     """Put one question to the graph and let the model query until it answers.
@@ -463,14 +599,32 @@ def ask(
     An identical query twice ends the loop. The rows cannot have changed, so
     the model is circling, and the round it would spend is one the next
     question needs.
+
+    ``history`` is what this chat asked before, and is read and never written:
+    a question is one exchange and whoever is holding the conversation decides
+    what becomes of it. The round budget is this question's own, so a
+    follow-up gets its own six queries rather than inheriting a spent chain.
+
+    ``vocabulary`` is what the projection names a property by, and what the
+    catalogue in the prompt is listed in: the two are one argument because a
+    prompt naming terms the store does not hold is the failure this exists to
+    prevent. Without one the graph holds the keys the grader folded, and the
+    catalogue says so.
     """
-    graph = project(state)
+    graph = project(state, vocabulary)
     asked = Asked(question=question)
     seen: set[str] = set()
 
     while len(asked.rounds) < max_rounds:
         messages = build_messages(
-            question, asked.rounds, enforcement=enforcement, max_rounds=max_rounds, max_rows=max_rows
+            question,
+            asked.rounds,
+            enforcement=enforcement,
+            history=history,
+            vocabulary=vocabulary,
+            max_rounds=max_rounds,
+            max_rows=max_rows,
+            max_history=max_history,
         )
         try:
             reply = client.invoke(messages, response_format=ACTION_SCHEMA, strict=strict)

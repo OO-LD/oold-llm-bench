@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Container, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
@@ -37,6 +37,7 @@ from oold_llm_bench.playground.identity import (
 )
 
 __all__ = [
+    "LABEL_RENDERERS",
     "VIS_OPTIONS",
     "Diff",
     "Edge",
@@ -46,6 +47,7 @@ __all__ = [
     "Node",
     "build_graph",
     "links_of",
+    "rendered_label",
 ]
 
 
@@ -225,13 +227,22 @@ class Edge:
     def id(self) -> str:
         return "|".join(self.key)
 
-    def action(self, verb: str = "addEdge") -> dict[str, Any]:
+    def action(self, verb: str = "addEdge", *, shown: str | None = None) -> dict[str, Any]:
+        """One edge as the renderer takes it, drawn under ``shown``.
+
+        The label is the key the grader folds case and separators to, and
+        schema.org spells the same property `requiredQuantity`. The edge is
+        stored, compared and projected under the key and only drawn under the
+        name, so the two are a parameter here rather than a second field: an
+        edge is built from one answer, and which collection declares a name
+        for it is the session's to know and not the answer's.
+        """
         return {
             "action": verb,
             "id": self.id,
             "from": self.source,
             "to": self.target,
-            "label": self.label,
+            "label": self.label if shown is None else shown,
             # Dashed means the edge is not a plain assertion between two
             # reported entities: it reaches nothing, it points at its own
             # source, or it is a deferred identity nobody has confirmed.
@@ -358,6 +369,92 @@ def _placeholder_label(class_path: str | None, node_id: str) -> str:
     seeing.
     """
     return f"{class_path} {node_id}" if class_path else node_id
+
+
+LabelRenderer = Callable[["Node", Mapping[str, "Node"]], str | None]
+"""How one class reads, given the node and the nodes its edges reach.
+
+``None`` is a renderer declining: the answer gave it nothing to read, and
+:func:`_placeholder_label` stands in as it does for every other class.
+"""
+
+
+def _held(node: Node, prop: str) -> str:
+    """One value this node states, or ``""`` where it states none.
+
+    A property stated twice arrives as a list, which is how :func:`_put` keeps
+    both readings. The first is taken: a label has room for one, and which of
+    two readings is right is not a question a view gets to answer.
+    """
+    value = node.data.get(prop)
+    for item in value if isinstance(value, list) else [value]:
+        text = "" if item is None else str(item).strip()
+        if text:
+            return text
+    return ""
+
+
+def _supply_label(node: Node, reached: Mapping[str, Node]) -> str | None:
+    """A supply read as the thing it supplies.
+
+    A `HowToSupply` is the fact that a procedure needs some amount of one
+    ingredient. Nothing names it, so the stand-in drew `HowToSupply f9a88de3`
+    and a reader had to follow the `item` edge by hand to learn that the hex
+    was the flour.
+
+    The item is looked for among the nodes this one reaches before it is
+    looked for among its values, because either is how an answer may write it:
+    a reference leaves the node holding nothing and the item drawn beside it,
+    and a plain string stays on the node. An item nothing reported is still
+    drawn, under the id a link named it by, so the label reads
+    `Supply: e5` rather than losing the supply's only content.
+    """
+    item = reached.get("item")
+    found = item.label if item is not None else _held(node, "item")
+    return f"Supply: {found}" if found else None
+
+
+def _amount_label(node: Node, reached: Mapping[str, Node]) -> str | None:
+    """An amount read as its number and its unit.
+
+    A `QuantitativeValue` is how much of something there is, which is the two
+    values it holds and nothing besides: `150 ml` is what the document states
+    and `QuantitativeValue de8b10d1` is what a graph id looks like.
+
+    The unit alone is not a label, so a magnitude is required and the unit is
+    added where there is one. The keys are the normalised spellings, because
+    that is what the extractor keys triples on and therefore what
+    :func:`_data_of` wrote.
+    """
+    magnitude = _held(node, "value")
+    if not magnitude:
+        return None
+    unit = _held(node, "unit_text")
+    return f"{magnitude} {unit}" if unit else magnitude
+
+
+LABEL_RENDERERS: dict[str, LabelRenderer] = {
+    "HowToSupply": _supply_label,
+    "QuantitativeValue": _amount_label,
+}
+"""What to call an instance of a class that carries no name of its own.
+
+A registry and not two cases inside :func:`_placeholder_label`. The classes
+that need this are the ones a profile writes inside another, which is a list
+and not a pair: `Mass`, `MonetaryAmount`, `HowToTool` and `PropertyValue`
+have the shape the two entries here have and read the same way, and
+schema.org declares more of them than anyone will add in one sitting. A
+branch per class would collect the knowledge of six classes in the one
+function whose whole job is to know about none of them, and the seventh would
+then be written by whoever needed it rather than beside the six it belongs
+with.
+"""
+
+
+def rendered_label(node: Node, reached: Mapping[str, Node]) -> str | None:
+    """What :data:`LABEL_RENDERERS` makes of this node, if anything."""
+    render = LABEL_RENDERERS.get(node.class_path or "")
+    return None if render is None else render(node, reached)
 
 
 def _short_uuid() -> str:
@@ -631,7 +728,24 @@ class GraphState:
         *,
         auto_merge_exact_match: bool = True,
         value_classes: frozenset[str] = frozenset(),
+        vocabulary: Mapping[str, str] | None = None,
     ) -> None:
+        self.vocabulary: Mapping[str, str] = vocabulary or {}
+        """The name schema.org declares for a property, by the key the graph holds.
+
+        Supplied by the caller for the reason :attr:`value_classes` is: it is
+        read off the collection the extraction was offered, and a name from
+        another one would be a term this graph holds no triple under.
+        :func:`~oold_llm_bench.playground.corpora.declared_properties` builds
+        it from a loaded collection.
+
+        It decides the word on an edge in the picture and nothing else. The
+        edge is stored, compared, written into :meth:`documents` and projected
+        under the normalised key, so a graph with a vocabulary and one without
+        are the same graph and score the same; the picture is the one read-out
+        with no key in it to be read against, which is why it is the one that
+        gets the vocabulary's spelling.
+        """
         self.value_classes = value_classes
         """Classes the profile writes inside another, which have no identity.
 
@@ -661,10 +775,58 @@ class GraphState:
         ``{**existing, **new}`` is what taking the newer one looks like."""
 
     def update(self, graph: Graph) -> Diff:
+        """Fold one answer in, and say what the renderer has to be told.
+
+        The nodes are placed, then the edges between them, then the labels a
+        renderer composes from both, and only then is the diff read off what
+        changed. The order is forced: a supply reads as the item it points at,
+        the edge carrying that item cannot exist until the nodes at either end
+        do, and an entity reported after the supply that names it is placed
+        later in the same pass. Written as one loop the supply was added under
+        a stand-in and corrected in the same breath, or drawn with whatever
+        the previous turn knew.
+
+        Reading the diff off the finished state is what makes that free. A
+        node is compared against the one the previous turn left, so every node
+        this answer touched is one action however many passes settled it, and
+        a node from an earlier turn that a later one relabels is an update
+        without being an answer.
+        """
         self.turn += 1
         diff = Diff()
         mapping, deferred = self._resolve(graph, diff)
+        before = dict(self.nodes)
+        self._place(graph, mapping)
+        fresh = self._connect(graph, mapping, deferred)
+        self._relabel()
 
+        for key, node in self.nodes.items():
+            was = before.get(key)
+            if was is None:
+                diff.actions.append(node.action())
+                diff.created_nodes.append(key)
+            elif was != node:
+                diff.actions.append(node.action("updateNode"))
+                diff.updated_nodes.append(key)
+        for edge in fresh:
+            diff.actions.append(edge.action(shown=self.shown(edge.label)))
+            diff.created_edges.append(edge.id)
+
+        touched = set(diff.created_nodes) | set(diff.updated_nodes)
+        diff.stored_nodes = [key for key in self.nodes if key not in touched]
+        if diff.stored_nodes:
+            diff.actions.append({"action": "updateNodeState", "nodeIds": diff.stored_nodes, "state": "stored"})
+        if touched:
+            diff.actions.append({"action": "updateNodeState", "nodeIds": sorted(touched), "state": "modified"})
+        return diff
+
+    def _place(self, graph: Graph, mapping: Mapping[str, str]) -> None:
+        """Every node one answer carries, under the id identity settled on.
+
+        Written into the state and reported by nobody. What changed is read
+        off the result in :meth:`update`, after the passes that may still
+        move a label have run.
+        """
         for key, node in graph.nodes.items():
             target = mapping[key]
             current = self.nodes.get(target)
@@ -682,32 +844,57 @@ class GraphState:
             label = folded.label
             if folded.kind == "entity" and not folded.named:
                 label = _placeholder_label(folded.class_path, target)
-            placed = replace(folded, id=target, label=label, data={**folded.data, "id": target})
-            if current is None:
-                diff.actions.append(placed.action())
-                diff.created_nodes.append(target)
-            elif current != placed:
-                diff.actions.append(placed.action("updateNode"))
-                diff.updated_nodes.append(target)
-            self.nodes[target] = placed
+            self.nodes[target] = replace(folded, id=target, label=label, data={**folded.data, "id": target})
 
+    def _connect(self, graph: Graph, mapping: Mapping[str, str], deferred: Iterable[Edge]) -> list[Edge]:
+        """Every edge one answer carries, and the ones nothing had drawn yet."""
         drawn = [
             replace(edge, source=mapping[edge.source], target=mapping[edge.target]) for edge in graph.edges.values()
         ]
+        fresh: list[Edge] = []
         for edge in [*drawn, *deferred]:
             placed = replace(edge, kind="self") if edge.source == edge.target and edge.kind == "link" else edge
             if placed.key not in self.edges:
-                diff.actions.append(placed.action())
-                diff.created_edges.append(placed.id)
+                fresh.append(placed)
             self.edges[placed.key] = placed
+        return fresh
 
-        touched = set(diff.created_nodes) | set(diff.updated_nodes)
-        diff.stored_nodes = [key for key in self.nodes if key not in touched]
-        if diff.stored_nodes:
-            diff.actions.append({"action": "updateNodeState", "nodeIds": diff.stored_nodes, "state": "stored"})
-        if touched:
-            diff.actions.append({"action": "updateNodeState", "nodeIds": sorted(touched), "state": "modified"})
-        return diff
+    def shown(self, key: str) -> str:
+        """One property as the picture writes it, under :attr:`vocabulary`.
+
+        A key the collection does not declare keeps its own spelling. An
+        answer is free to write a property no class has, and composing a
+        camel-case name for it would be the view guessing where the model did
+        not: `required_quantity` drawn as `requiredQuantity` is a correction,
+        and a name nothing declares drawn as one would be an invention.
+        """
+        return self.vocabulary.get(key, key)
+
+    def _relabel(self) -> None:
+        """Settle the labels :data:`LABEL_RENDERERS` composes from the edges.
+
+        Over every node and not only this answer's. A supply drawn in one turn
+        whose item is reported in the next is the healing a placeholder
+        already does, and a label read off the item has to follow it rather
+        than keep the hex the first turn had nothing better than.
+
+        A node the answer named is left alone, and a rendered label never sets
+        :attr:`Node.named`. What a renderer composes stands in for a name the
+        same way :func:`_placeholder_label` does, and two supplies of flour
+        read alike without being one supply, so the resolver must never be
+        offered either as a designator.
+        """
+        reached: dict[str, dict[str, str]] = {}
+        for edge in self.edges.values():
+            if edge.kind in CONNECTING_KINDS:
+                reached.setdefault(edge.source, {}).setdefault(edge.label, edge.target)
+        for key, node in list(self.nodes.items()):
+            if node.kind != "entity" or node.named:
+                continue
+            found = {prop: self.nodes[end] for prop, end in reached.get(key, {}).items() if end in self.nodes}
+            label = rendered_label(node, found)
+            if label and label != node.label:
+                self.nodes[key] = replace(node, label=label)
 
     def _resolve(self, graph: Graph, diff: Diff) -> tuple[dict[str, str], list[Edge]]:
         """Where each incoming node id lands, once identity has been decided.

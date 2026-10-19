@@ -53,6 +53,11 @@ def main(argv: list[str] | None = None) -> int:
 
     from oold_llm_bench.playground.app import serve
 
+    # Said before the wait rather than after it. The documents the selector
+    # offers are drawn before the port is open, which is about forty seconds
+    # of a command that until then printed nothing at all, and a reader with
+    # no line to go on reads a slow start as a hung one.
+    print("drawing the documents the task selector offers, which takes about half a minute", file=sys.stderr)
     try:
         serve(
             schemas=args.schemas,

@@ -20,7 +20,7 @@ import math
 import os
 import re
 from pathlib import Path
-from typing import Never
+from typing import ClassVar, Never
 
 import pytest
 
@@ -71,8 +71,15 @@ from oold_llm_bench.playground import (
 )
 from oold_llm_bench.playground.app import STATE_STYLE, state_html
 from oold_llm_bench.playground.ask import CLIENT_FAILED, UNREADABLE
-from oold_llm_bench.playground.corpora import NAME_SLOT, is_scoreable
-from oold_llm_bench.playground.graph import CLOSE_MATCH_COLOUR, NESTED_COLOUR, PARALLEL_ROUNDNESS, SELF_ANGLE
+from oold_llm_bench.playground.corpora import DEMO_CLASSES, NAME_SLOT, is_scoreable
+from oold_llm_bench.playground.graph import (
+    CLOSE_MATCH_COLOUR,
+    LABEL_RENDERERS,
+    NESTED_COLOUR,
+    PARALLEL_ROUNDNESS,
+    SELF_ANGLE,
+    Diff,
+)
 from oold_llm_bench.playground.panels import PLAIN_NOTHING, plain_identity, plain_summary
 from oold_llm_bench.playground.replay import _ids_in
 from oold_llm_bench.runner import offered_catalogue
@@ -176,6 +183,321 @@ def named_answer(*rows: tuple[str, str | None, str], link: tuple[str, str, str] 
         classes={key: class_path for key, class_path, _ in rows if class_path is not None},
         provenance={},
     )
+
+
+class TestAValueObjectIsNeverAskedAboutItsIdentity:
+    """Two amounts are two amounts, however alike they read.
+
+    One pancake recipe put three `closeMatch` edges between the supplies of a
+    single procedure and one between two masses holding a number and "g".
+    Each cost a call and each put a question on screen that has no answer: a
+    person cannot decide whether 150 ml is 200 g.
+    """
+
+    VALUES = frozenset({"HowToSupply", "QuantitativeValue", "Mass"})
+
+    def _two_turns(self, left, right, **kwargs):
+        """Two answers folded into one graph, with no judge configured.
+
+        No judge on purpose: what a reader sees is the picture, and the
+        cheaper tiers settle an identical pair without a call. A value object
+        that is never compared cannot merge and cannot be deferred, so the
+        node count and the `closeMatch` edges say it without a stub standing
+        in for the model.
+        """
+        state = GraphState(**kwargs)
+        state.update(build_graph(named_answer(left)))
+        state.update(build_graph(named_answer(right)))
+        return state
+
+    def _held(self, state, class_path):
+        return [node for node in state.nodes.values() if node.class_path == class_path]
+
+    def _unclear(self, state):
+        return [edge for edge in state.edges.values() if edge.kind == "closeMatch"]
+
+    def test_two_identical_supplies_stay_two_nodes(self):
+        state = self._two_turns(
+            ("s1", "HowToSupply", "supply"),
+            ("s2", "HowToSupply", "supply"),
+            value_classes=self.VALUES,
+        )
+        assert len(self._held(state, "HowToSupply")) == 2
+
+    def test_two_identical_amounts_stay_two_nodes(self):
+        state = self._two_turns(
+            ("q1", "QuantitativeValue", "150"),
+            ("q2", "QuantitativeValue", "150"),
+            value_classes=self.VALUES,
+        )
+        assert len(self._held(state, "QuantitativeValue")) == 2
+
+    def test_no_question_is_put_on_screen_about_them(self):
+        """A `closeMatch` asks a person to decide, and between two amounts
+        there is nothing to decide."""
+        state = self._two_turns(
+            ("s1", "HowToSupply", "supply one"),
+            ("s2", "HowToSupply", "supply two"),
+            value_classes=self.VALUES,
+        )
+        assert self._unclear(state) == []
+
+    def test_a_real_entity_still_merges(self):
+        """The rule is the class and not where it was written: one product
+        reported twice is still one product."""
+        state = self._two_turns(
+            ("p1", "Product", "flour"),
+            ("p2", "Product", "flour"),
+            value_classes=self.VALUES,
+        )
+        assert len(self._held(state, "Product")) == 1
+
+    def test_a_graph_with_no_profile_folds_them_as_before(self):
+        """The default is empty, so a caller that never says which classes
+        are written inside is unaffected."""
+        state = self._two_turns(
+            ("s1", "HowToSupply", "supply"),
+            ("s2", "HowToSupply", "supply"),
+        )
+        assert len(self._held(state, "HowToSupply")) == 1
+
+
+class TestWhatAThingWrittenInsideAnotherIsCalled:
+    """A supply and an amount, neither of which any answer ever names.
+
+    One pancake recipe drew `HowToSupply f9a88de3` beside `QuantitativeValue
+    de8b10d1`. The reader was shown a graph id where the content should be,
+    and the content was a tooltip away or on the far side of an edge.
+    """
+
+    def recipe(self, *, item: object = Reference(key="i1"), value: str | None = "150", unit: str | None = "ml"):
+        """A procedure, the supply of one ingredient, and how much of it.
+
+        The shape a recipe comes back in: the supply holds no value of its own
+        and the amount holds nothing but two.
+        """
+        rows = {
+            make_triple("p1", "name", "Pancakes"),
+            make_triple("p1", "supply", Reference(key="s1")),
+            make_triple("s1", "requiredQuantity", Reference(key="q1")),
+        }
+        classes = {"p1": "HowTo", "s1": "HowToSupply", "q1": "QuantitativeValue"}
+        if item is not None:
+            rows.add(make_triple("s1", "item", item))
+        if isinstance(item, Reference):
+            rows.add(make_triple(item.key, "name", "Flour"))
+            classes[item.key] = "Product"
+        if value is not None:
+            rows.add(make_triple("q1", "value", value))
+        if unit is not None:
+            rows.add(make_triple("q1", "unitText", unit))
+        return TripleSet(triples=frozenset(rows), classes=classes, provenance={})
+
+    def folded(self, **kwargs) -> GraphState:
+        state = GraphState()
+        state.update(build_graph(self.recipe(**kwargs)))
+        return state
+
+    def label(self, state: GraphState, class_path: str) -> str:
+        """The one node of this class, refusing to guess between two."""
+        held = [node.label for node in state.nodes.values() if node.class_path == class_path]
+        assert len(held) == 1, f"{class_path} is drawn {len(held)} times: {held}"
+        return held[0]
+
+    def test_a_supply_reads_as_the_thing_it_supplies(self):
+        assert self.label(self.folded(), "HowToSupply") == "Supply: Flour"
+
+    def test_an_amount_reads_as_its_number_and_its_unit(self):
+        assert self.label(self.folded(), "QuantitativeValue") == "150 ml"
+
+    def test_an_amount_with_no_unit_is_still_its_number(self):
+        assert self.label(self.folded(value="200", unit=None), "QuantitativeValue") == "200"
+
+    def test_an_amount_that_states_no_number_keeps_the_stand_in(self):
+        """A unit on its own names nothing, so the id is the better label."""
+        label = self.label(self.folded(value=None, unit="g"), "QuantitativeValue")
+        assert label.startswith("QuantitativeValue ")
+
+    def test_an_item_written_as_a_string_is_read_the_same_way(self):
+        """An answer may write the item as a value rather than as a link, and
+        a supply of "flour" is as readable either way."""
+        assert self.label(self.folded(item="flour"), "HowToSupply") == "Supply: flour"
+
+    def test_a_supply_with_no_item_at_all_keeps_the_stand_in(self):
+        """Nothing to read and two supplies to tell apart, which is what the
+        id is for."""
+        assert self.label(self.folded(item=None), "HowToSupply").startswith("HowToSupply ")
+
+    def test_an_item_nothing_reported_is_named_by_the_id_that_links_to_it(self):
+        state = GraphState()
+        state.update(
+            build_graph(
+                self.recipe(item=None),
+                links=[FakeLink("s1", "item", "ghost")],
+                dangling=[FakeLink("s1", "item", "ghost")],
+            )
+        )
+        assert self.label(state, "HowToSupply") == "Supply: ghost"
+
+    def test_an_item_reported_a_turn_later_relabels_the_supply(self):
+        """The healing a placeholder already does, followed by the label that
+        reads off it."""
+        state = GraphState()
+        state.update(
+            build_graph(
+                self.recipe(item=None),
+                links=[FakeLink("s1", "item", "ghost")],
+                dangling=[FakeLink("s1", "item", "ghost")],
+            )
+        )
+        diff = state.update(build_graph(named_answer(("ghost", "Product", "Eggs"))))
+        assert self.label(state, "HowToSupply") == "Supply: Eggs"
+        # One action and not an addition corrected: the supply was drawn a
+        # turn ago and what the second turn changed is the word on it.
+        supply = next(node.id for node in state.nodes.values() if node.class_path == "HowToSupply")
+        assert diff.updated_nodes.count(supply) == 1
+        assert [(a["action"], a["label"]) for a in diff.actions if a.get("id") == supply] == [
+            ("updateNode", "Supply: Eggs")
+        ]
+
+    def test_a_class_with_no_renderer_keeps_the_stand_in(self):
+        """Every other class is as it was: the registry is the whole of the
+        change and the fallback was not touched."""
+        answer = TripleSet(
+            triples=frozenset({make_triple("e1", "sku", "4711")}), classes={"e1": "Product"}, provenance={}
+        )
+        state = GraphState()
+        state.update(build_graph(answer))
+        assert self.label(state, "Product").startswith("Product ")
+
+    def test_a_supply_the_answer_named_keeps_the_name_it_was_given(self):
+        """A rendered label stands in for a name. A name the document states
+        is the thing itself, and it wins as it does everywhere else."""
+        answer = self.recipe()
+        named = TripleSet(
+            triples=answer.triples | {make_triple("s1", "name", "the dry half")},
+            classes=answer.classes,
+            provenance={},
+        )
+        state = GraphState()
+        state.update(build_graph(named))
+        assert self.label(state, "HowToSupply") == "the dry half"
+
+    def test_a_rendered_label_is_never_offered_as_a_designator(self):
+        """Two supplies of flour read alike and are two supplies, so the
+        resolver must not be handed either label to agree on."""
+        state = self.folded()
+        supply = next(node for node in state.nodes.values() if node.class_path == "HowToSupply")
+        assert supply.label == "Supply: Flour"
+        assert supply.named is False
+
+    def test_the_picture_and_the_state_read_out_say_the_same_thing(self):
+        state = GraphState()
+        diff = state.update(build_graph(self.recipe()))
+        drawn = {a["id"]: a["label"] for a in diff.actions if a["action"] in ("addNode", "updateNode")}
+        assert drawn == state.describe()["labels"]
+        assert sorted(drawn.values()) == ["150 ml", "Flour", "Pancakes", "Supply: Flour"]
+
+    def test_the_next_class_is_an_entry_and_not_another_branch(self, monkeypatch):
+        """What the registry is for. `Mass`, `MonetaryAmount`, `HowToTool` and
+        `PropertyValue` are the same shape and are not registered here."""
+        monkeypatch.setitem(LABEL_RENDERERS, "Mass", lambda node, reached: f"{node.data.get('value')} kg")
+        answer = TripleSet(triples=frozenset({make_triple("m1", "value", "2")}), classes={"m1": "Mass"}, provenance={})
+        state = GraphState()
+        state.update(build_graph(answer))
+        assert self.label(state, "Mass") == "2 kg"
+
+
+class TestAnEdgeIsDrawnUnderSchemaOrgsOwnName:
+    """The graph keys a property the way the grader does and draws it the way
+    schema.org spells it.
+
+    `requiredQuantity` reaches the graph as `required_quantity`, which is the
+    right key for comparing two answers and a name the vocabulary does not
+    have. Drawn on the edge it is a property a reader cannot look up.
+    """
+
+    VOCABULARY: ClassVar[dict[str, str]] = {
+        "required_quantity": "requiredQuantity",
+        "works_for": "worksFor",
+        "unit_text": "unitText",
+    }
+    """What `declared_properties` reads off a collection, for these terms.
+
+    Written out rather than loaded, so what is tested is the drawing and not
+    whether a generated schema module is on disk.
+    """
+
+    def answer(self) -> TripleSet:
+        return TripleSet(
+            triples=frozenset({
+                make_triple("s1", "requiredQuantity", Reference(key="q1")),
+                make_triple("s1", "estimatedCost", Reference(key="c1")),
+                make_triple("q1", "value", "150"),
+            }),
+            classes={"s1": "HowToSupply", "q1": "QuantitativeValue", "c1": "MonetaryAmount"},
+            provenance={},
+        )
+
+    def folded(self, **kwargs) -> tuple[GraphState, Diff]:
+        state = GraphState(**kwargs)
+        return state, state.update(build_graph(self.answer()))
+
+    def drawn(self, diff: Diff) -> list[str]:
+        return sorted(a["label"] for a in diff.actions if a["action"] == "addEdge")
+
+    def test_the_edge_is_drawn_under_the_name_the_collection_declares(self):
+        _, diff = self.folded(vocabulary=self.VOCABULARY)
+        assert "requiredQuantity" in self.drawn(diff)
+
+    def test_a_property_the_collection_does_not_declare_keeps_the_key(self):
+        """An answer may write a property no class has, and a camel-case name
+        composed for it would be the view guessing where the model did not."""
+        _, diff = self.folded(vocabulary=self.VOCABULARY)
+        assert "estimated_cost" in self.drawn(diff)
+
+    def test_a_graph_with_no_vocabulary_draws_what_it_always_drew(self):
+        _, diff = self.folded()
+        assert self.drawn(diff) == ["estimated_cost", "required_quantity"]
+
+    def test_the_stored_edge_keeps_the_key_the_grader_folds_to(self):
+        """The picture is the whole of the change. Everything the score is
+        counted over is keyed the way it was."""
+        state, _ = self.folded(vocabulary=self.VOCABULARY)
+        assert sorted(edge.label for edge in state.edges.values()) == ["estimated_cost", "required_quantity"]
+
+    def test_the_state_read_out_is_the_stored_graph_and_not_the_picture(self):
+        """The one read-out that deliberately differs from the edge on screen.
+        It is the graph as data, and a test asserting on a link asserts on the
+        key the triples carry."""
+        state, _ = self.folded(vocabulary=self.VOCABULARY)
+        assert sorted(link.split("|")[-1] for link in state.describe()["links"]) == [
+            "estimated_cost",
+            "required_quantity",
+        ]
+
+    def test_the_documents_read_out_keeps_the_key_as_well(self):
+        state, _ = self.folded(vocabulary=self.VOCABULARY)
+        supply = next(d for d in state.documents() if d.get("type") == "HowToSupply")
+        assert "required_quantity" in supply
+        assert "requiredQuantity" not in supply
+
+    def predicates(self, state: GraphState) -> list[str]:
+        from oold_llm_bench.playground.ask import project
+
+        return sorted(str(predicate) for _, predicate, _ in project(state, self.VOCABULARY))
+
+    def test_the_projection_a_question_is_put_to_is_untouched(self):
+        """The vocabulary reaches the projection by its own route, and a graph
+        that draws the declared name projects exactly as one that does not.
+
+        The subjects differ, because a node id is handed out per graph. What
+        a query binds on is the predicate, and that is the same list."""
+        with_names, _ = self.folded(vocabulary=self.VOCABULARY)
+        without, _ = self.folded()
+        assert self.predicates(with_names) == self.predicates(without)
+        assert "https://schema.org/requiredQuantity" in self.predicates(with_names)
+        assert "https://schema.org/required_quantity" not in self.predicates(with_names)
 
 
 class TestGraph:
@@ -2250,20 +2572,33 @@ class TestWhatZenDefaultsTo:
     def test_the_default_arm_can_express_a_relation(self):
         """The flat arm enumerates every property into one object, so an
         object-valued property has nowhere to put the object and a procedure
-        and what it consumes came back as entities with no edges."""
-        from oold_llm_bench.runner.arms import UNION_ENFORCED_ARM
+        and what it consumes came back as entities with no edges.
 
-        assert self._started(zen=True).arm.value == UNION_ENFORCED_ARM
-        assert self._started().arm.value != UNION_ENFORCED_ARM
+        The strict rung, because the hinted one lets an answer name a
+        property no branch declares: a procedure came back carrying
+        `material` and `item`, neither of which was offered to it."""
+        from oold_llm_bench.runner.arms import UNION_STRICT_ARM
+
+        assert self._started(zen=True).arm.value == UNION_STRICT_ARM
+        assert self._started().arm.value != UNION_STRICT_ARM
 
     def test_zen_runs_the_model_that_asserts_edges(self):
-        """One pasted recipe, same catalogue, arm and orchestration:
-        gpt-5-mini returned 12 nodes and 18 edges, claude-haiku-4-5 four and
-        none. A demonstration of graph construction has to draw a graph."""
+        """Eleven models on one pasted recipe: four built the relation in
+        under twelve seconds and the rest drew the ingredients with nothing
+        joining them. A demonstration of graph construction has to draw a
+        graph, and someone waits on it while it does."""
         from oold_llm_bench.playground.app import DEMO_MODEL
 
         assert self._started(zen=True).model.value == DEMO_MODEL
         assert self._started().model.value != DEMO_MODEL
+
+    def test_the_demonstration_model_is_one_the_catalogue_declares(self):
+        """Named as a string, so a typo is a run that dies at the first call
+        rather than a picker with a value nothing can resolve."""
+        from oold_llm_bench.playground.app import DEMO_MODEL
+        from oold_llm_bench.playground.session import model_names
+
+        assert DEMO_MODEL in model_names()
 
     def test_a_model_that_was_asked_for_is_not_replaced(self):
         """A caller naming the dataclass default is not distinguishable from
@@ -2615,6 +2950,7 @@ class TestAskingTheGraph:
         session.outcome = None
         session.call_log.clear()
         session.ask_chat.clear()
+        session.asked.clear()
         session.zen_toggle.value = False
         session.client_choice.value = PROVIDER
         return session
@@ -2751,14 +3087,107 @@ class TestAskingTheGraph:
         playground.apply(outcome)
         self.asked(playground)
         system = client.sent[0][0].content
-        assert "classes the extraction was offered" in system
-        assert "- Organization" in system
+        assert "the extraction was offered" in system
+        # As a term and not as the extraction's prose: the model is writing a
+        # query, and what it needs is the name the store matches.
+        assert "- schema:Organization" in system
 
     def test_nothing_having_run_leaves_the_catalogue_out_rather_than_guessing(self, playground):
         client = self.scripted(playground, {"action": "answer", "sparql": "", "answer": "ok"})
         self.drawn(playground)
         self.asked(playground)
-        assert "classes the extraction was offered" not in client.sent[0][0].content
+        assert "the extraction was offered" not in client.sent[0][0].content
+
+    def test_the_graph_answers_a_query_in_schema_orgs_own_spelling(self, playground):
+        """The session hands the projection the collection's own vocabulary.
+
+        `worksFor` is held as `works_for`, so the term minted from the key was
+        `https://schema.org/works_for`, which schema.org does not have. A
+        correct query bound nothing and raised nothing.
+        """
+        from oold_llm_bench.playground.ask import project, sparql_query
+
+        self.drawn(playground)
+        graph = project(playground.state, playground.vocabulary)
+        found = sparql_query(graph, "SELECT ?t WHERE { ?s schema:worksFor ?t }")
+        assert found.error is None
+        assert len(found.rows) == 1
+        assert sparql_query(graph, "SELECT ?t WHERE { ?s schema:works_for ?t }").rows == ()
+
+    def test_the_vocabulary_is_the_collection_the_session_was_built_with(self, playground):
+        assert playground.vocabulary["required_quantity"] == "requiredQuantity"
+        assert playground.vocabulary["unit_text"] == "unitText"
+
+    def test_the_edge_on_screen_is_spelled_the_way_the_question_is(self, playground):
+        """One map for both. A reader who asks about `worksFor` is asking
+        about the line they can see, which they cannot be if the picture draws
+        the key and the query takes the name."""
+        assert playground.state.vocabulary is playground.vocabulary
+        answer = named_answer(
+            ("e1", "Person", "Andrea"),
+            ("e2", "Organization", "ExampleCorp"),
+            link=("e1", "worksFor", "e2"),
+        )
+        diff = playground.fold(Outcome(cell=None, graph=build_graph(answer)))
+        assert [a["label"] for a in diff.actions if a["action"] == "addEdge"] == ["worksFor"]
+
+    def test_a_follow_up_is_asked_in_the_context_of_the_question_before_it(self, playground):
+        """ "And what does she do?" names nobody. It is answerable because the
+        question before it is in front of the model, with the rows that
+        question was answered out of."""
+        client = self.scripted(
+            playground,
+            {"action": "query", "sparql": PERSON_QUERY, "answer": ""},
+            {"action": "answer", "sparql": "", "answer": "Andrea."},
+            {"action": "answer", "sparql": "", "answer": "She works for ExampleCorp."},
+        )
+        self.drawn(playground)
+        self.asked(playground, "Who is in the graph?")
+        self.asked(playground, "And what does she do?")
+        follow_up = client.sent[2]
+        assert [message.role for message in follow_up] == ["system", "user", "assistant", "user", "assistant", "user"]
+        assert follow_up[1].content == "Who is in the graph?"
+        assert "Andrea" in follow_up[3].content
+        assert follow_up[-1].content == "And what does she do?"
+
+    def test_the_two_chats_are_two_conversations(self, playground):
+        """One graph, two conversations about it. A document is not an answer
+        to a question, and an answer is not a document to extract from."""
+        playground.chat.send("The entry is an image file named Harbour At Dusk.", user="You", respond=False)
+        documents = len(playground.chat.objects)
+        client = self.scripted(playground, {"action": "answer", "sparql": "", "answer": "ok"})
+        self.drawn(playground)
+        self.asked(playground)
+        assert "Harbour At Dusk" not in "".join(message.content for message in client.sent[0])
+        assert len(playground.chat.objects) == documents
+
+    def test_clearing_the_graph_clears_the_questions(self, playground):
+        """The history holds rows out of a graph that no longer exists, and a
+        follow-up answered in the context of entities nothing still shows
+        would be answering about the previous document."""
+        self.scripted(playground, {"action": "answer", "sparql": "", "answer": "Andrea."})
+        self.drawn(playground)
+        self.asked(playground)
+        assert [one.question for one in playground.asked] == ["Who is in the graph?"]
+
+        playground._on_reset(None)
+        assert playground.asked == []
+        client = self.scripted(playground, {"action": "answer", "sparql": "", "answer": "Nobody."})
+        self.drawn(playground)
+        self.asked(playground, "Who is in the graph now?")
+        assert [message.role for message in client.sent[0]] == ["system", "user"]
+
+    def test_a_question_nobody_could_ask_is_not_in_the_conversation(self, playground):
+        """A client that would not build never reached the graph, so there is
+        no exchange to answer the next question in the context of."""
+
+        def refuse(*args) -> Never:
+            raise RuntimeError("no credentials")
+
+        playground.client_for = refuse
+        self.drawn(playground)
+        self.asked(playground)
+        assert playground.asked == []
 
 
 @needs_schemaorg
@@ -2842,3 +3271,128 @@ class TestWhatTheChatSaysAboutAnAnswer:
         playground.outcome = failed
         playground.render(None)
         assert "no route to host" in playground.status_pane.object
+
+
+@needs_schemaorg
+class TestWhatEverySessionIsHandedRatherThanBuilding:
+    """Two browser tabs, one draw.
+
+    A Panel server builds one Playground per session, and what that
+    constructor did was generate the twelve documents of the task selector,
+    38 seconds, and the catalogue shape behind the condition pane, six more.
+    Three consecutive requests for the first page measured 42.2, 41.4 and 42.7
+    seconds, which is the same work three times.
+
+    What may be shared is what nothing writes to: a task record is frozen and
+    a draw is a function of the collection and the seed. The graph, the
+    widgets and the question history are the session's own and are checked
+    here to have stayed that way.
+    """
+
+    @pytest.fixture(scope="class")
+    def library(self):
+        from oold_llm_bench.playground.corpora import TaskLibrary
+
+        return TaskLibrary(load_schemaorg(), count=2)
+
+    CATALOGUES = ((DEMO_CLASSES,), ("Person",), ("Organization",), ("Person", "Organization"))
+    """Four choices of catalogue, none of them `all`.
+
+    `all` is 906 classes and six seconds of shape, which is the cost these
+    tests are about and not a cost they need to pay four times over.
+    """
+
+    def test_a_corpus_is_drawn_once_and_kept(self, library):
+        """Identity and not equality: a second draw would be equal records
+        and would have cost the 38 seconds this exists to spend once."""
+        assert library.tasks("schemaorg")[0] is library.tasks("schemaorg")[0]
+
+    def test_the_list_a_session_is_handed_is_its_own(self, library):
+        """The records are frozen and the list holding them is not, so a
+        session that sorted or trimmed it would edit what every other session
+        reads."""
+        handed = library.tasks("schemaorg")
+        handed.clear()
+        assert len(library.tasks("schemaorg")) == 2
+
+    def test_warming_draws_before_a_session_asks(self, library):
+        warmed = library.warm()
+        assert warmed is library
+        assert [task.id for task in library.tasks("schemaorg")] == [f"pg-schemaorg-{seed}" for seed in (1, 2)]
+
+    def test_two_sessions_share_the_draw_and_nothing_else(self, library):
+        from oold_llm_bench.playground.app import Playground
+
+        pytest.importorskip("panel")
+        pytest.importorskip("panelini")
+        # The demonstration set and not `all`, which is 906 classes and six
+        # seconds of catalogue shape for a test that is about neither.
+        options = Options(catalogue_set=(DEMO_CLASSES,))
+        first = Playground(library.corpus, library=library, options=options)
+        second = Playground(library.corpus, library=library, options=options)
+        assert first.tasks[0] is second.tasks[0]
+        assert first.tasks is not second.tasks
+        assert first.state is not second.state
+        assert first.asked is not second.asked
+        first.state.update(build_graph(named_answer(("e1", "Person", "Andrea"))))
+        assert second.state.nodes == {}
+
+    def test_a_session_takes_the_count_from_the_library_it_was_handed(self, library):
+        """One number in two places is two numbers. A shared library has
+        already drawn the list, so a session asking for a different length
+        would be asking for one nothing is going to build."""
+        from oold_llm_bench.playground.app import Playground
+
+        pytest.importorskip("panel")
+        pytest.importorskip("panelini")
+        session = Playground(
+            library.corpus, library=library, task_count=7, options=Options(catalogue_set=(DEMO_CLASSES,))
+        )
+        assert session.task_count == 2
+        assert len(session.tasks) == 2
+
+    def test_a_pasted_document_is_the_record_the_uncached_path_builds(self, library):
+        """The split into a kept shape and a swapped document is an
+        optimisation and may not be a second answer."""
+        chosen = self.CATALOGUES[0]
+        through = library.paste("Andrea works at ExampleCorp", catalogue_set=chosen)
+        direct = paste_task(library.corpus, "Andrea works at ExampleCorp", catalogue_set=chosen)
+        assert through.model_dump_json() == direct.model_dump_json()
+
+    def test_the_catalogue_shape_is_kept_and_the_document_is_not(self, library):
+        """The shape is a function of the offered classes, so typing into the
+        box is not what makes it expensive and is not part of the key."""
+        first = library.paste("Andrea works at ExampleCorp", catalogue_set=self.CATALOGUES[0])
+        second = library.paste("Something else entirely", catalogue_set=self.CATALOGUES[0])
+        assert first.answer_schema is second.answer_schema
+        assert second.document == "Something else entirely"
+        assert second.corpus.content_hash != first.corpus.content_hash
+
+    def test_two_choices_of_catalogue_are_two_shapes(self, library):
+        demo = library.paste("x", catalogue_set=self.CATALOGUES[0])
+        people = library.paste("x", catalogue_set=self.CATALOGUES[1])
+        assert demo.catalogue != people.catalogue
+        assert demo.answer_schema is not people.answer_schema
+
+    def test_the_same_sets_in_either_order_are_one_shape(self, library):
+        """`_catalogue_for` unions them sorted, so the two spellings offer the
+        same classes and holding two shapes for them would hold one twice."""
+        first = library.paste("x", catalogue_set=("Person", "Organization"))
+        second = library.paste("x", catalogue_set=("Organization", "Person"))
+        assert first.answer_schema is second.answer_schema
+
+    def test_only_the_last_few_catalogue_shapes_are_kept(self, library):
+        """The shape over all 906 classes measured 35 MB held, so keeping
+        every combination a long session ticked through would be a leak."""
+        from oold_llm_bench.playground.corpora import PASTE_SHAPES
+
+        chosen = self.CATALOGUES[: PASTE_SHAPES + 1]
+        assert len(chosen) == PASTE_SHAPES + 1
+        oldest = library.paste("x", catalogue_set=chosen[0])
+        for names in chosen:
+            library.paste("x", catalogue_set=names)
+        assert library.paste("x", catalogue_set=chosen[0]).answer_schema is not oldest.answer_schema
+        assert (
+            library.paste("x", catalogue_set=chosen[-1]).answer_schema
+            is library.paste("y", catalogue_set=chosen[-1]).answer_schema
+        )

@@ -30,17 +30,12 @@ from oold_llm_bench.playground.corpora import (
     ALL_CLASSES,
     CORPORA,
     DEMO_CLASSES,
-    SEQUENCE_DOCUMENTS,
     SchemaCorpus,
+    TaskLibrary,
     catalogue_sets,
+    declared_properties,
     is_scoreable,
-    linked_articles_tasks,
     load_schemaorg,
-    paste_task,
-    schemaorg_tasks,
-    sequence_tasks,
-    wiki_tasks,
-    wikidata_schemaorg_tasks,
 )
 from oold_llm_bench.playground.graph import VIS_OPTIONS, Diff, GraphState, build_graph, links_of
 from oold_llm_bench.playground.identity import DEFER, MERGE, Judge, ModelJudge, action_for
@@ -67,7 +62,7 @@ from oold_llm_bench.playground.session import (
     run_once,
 )
 from oold_llm_bench.runner.adapter import build_enforcement
-from oold_llm_bench.runner.arms import UNION_ENFORCED_ARM
+from oold_llm_bench.runner.arms import UNION_STRICT_ARM
 from oold_llm_bench.tasks.models import TaskRecord
 
 if TYPE_CHECKING:
@@ -144,7 +139,7 @@ on offer and stop describing them, rather than to drop classes the document
 may be about.
 """
 
-DEMO_ARM = UNION_ENFORCED_ARM
+DEMO_ARM = UNION_STRICT_ARM
 """The arm zen mode runs, which is the one that can express a relation.
 
 The flat form enumerates every property of every offered class into a single
@@ -159,27 +154,48 @@ Zen and not everywhere: a union constraint needs one branch per offered class
 and refuses the request where the task carries none, which several of the
 corpora this interface can load do.
 
-What it gives up: the union arms are registered from
-`schema-dump-catalog-enforced` and not from its `-strict` twin, so the decode
-constraint is a hint rather than a grammar. There is no strict union arm to
-pick instead, and making one changes a registry the benchmark shares.
+Strict, and that half was found the hard way. Under the hinted form the
+schema goes in the request and nothing rejects an answer outside it: one
+pancake recipe came back with `material` and `item` on the procedure, neither
+in its branch and neither offered to the property step, so a `HowTo` was
+declared to be made of flour and to be an ingredient of itself. The strict
+rung is registered beside the hinted one rather than replacing it, so no
+recorded cell changes meaning.
 """
 
-DEMO_MODEL = "gpt-5-mini"
-"""The model zen mode runs, because the default one asserts no edges.
+DEMO_MODEL = "DeepSeek-V4.1-Flash"
+"""The model zen mode runs: the fastest that builds the relation, and open.
 
-Measured on one pasted recipe, same catalogue, same arm, same orchestration,
-same document: `gpt-5-mini` returned 12 nodes and 18 edges, with each supply
-carrying its item and its amount; `claude-haiku-4-5` returned 4 nodes and 0.
-That is the finding already recorded against both Claude models under a
-binding grammar, reproduced here: the classes come back right and the extract
-call answers `type` and `id` and nothing else, so the entities are there and
-nothing joins them.
+Eleven models, one pasted recipe, same catalogue, arm and orchestration.
+Seconds for the whole three-call orchestration, and the supplies, items and
+amounts each graph carried:
 
-A demonstration of graph construction that draws no graph demonstrates the
-opposite of its subject, so zen picks the model the graph figures were taken
-on. Normal mode is untouched: it runs the flat arm, where this does not
-arise, and comparing models is what that view is for.
+    DeepSeek-V4.1-Flash       7.0   3 / 3 / 3
+    claude-sonnet-5-5         7.9   3 / 3 / 3
+    gpt-6.1-sol               8.1   3 / 3 / 3
+    claude-haiku-5-5         11.9   3 / 3 / 3
+    gpt-5-mini               41.6   3 / 3 / 3
+    gpt-5-nano               44.4   3 / 3 / 0
+    gpt-6-luna               12.5   0 / 0 / 0
+    claude-haiku-4-5          9.6   0 / 0 / 0
+    llama-3.3-70b-instruct    9.3   0 / 0 / 0
+    claude-sonnet-5         375.6   timed out
+    mistral-small-2603      181.0   timed out
+
+The split is the generation and not the vendor: every 5-5, 6.1 and V4.1 model
+builds the relation and the older ones draw the ingredients with nothing
+joining them. It also corrects what was recorded here before, that both
+Claude models assert no edges under a binding grammar. That holds for
+`claude-haiku-4-5` and `claude-sonnet-5` and not for their successors.
+
+A demonstration waits on this, so speed is a property of it and not a detail:
+the four that work are five times faster than the model this used to name.
+Open weights beside that, because a demonstration someone can run themselves
+is worth more than one tied to an account.
+
+One document per model, so this separates "builds the relation" from "does
+not" and nothing finer. `gpt-5-nano` returned 0 supplies on one run of the
+identical call and 3 on the next, which is what one sample is worth.
 """
 
 DEMO_SETS = (DEMO_CLASSES,)
@@ -246,14 +262,40 @@ class Playground:
         client_for: Any = None,
         task_count: int = 12,
         zen: bool = False,
+        library: TaskLibrary | None = None,
     ) -> None:
         import panel as pn
 
         self.pn = pn
         self.corpus = corpus
+        self.library = library if library is not None else TaskLibrary(corpus, count=task_count)
+        """Where the documents the selector offers are drawn and kept.
+
+        Handed in by :func:`serve`, which draws them before the server accepts
+        a connection, and built here for a caller that has only this session.
+        It owns ``task_count``, so a shared library and a session asking for a
+        different number cannot disagree about how long the list is."""
         self.options = options or Options()
         self.client_for = client_for or default_client
-        self.state = GraphState()
+        self.value_classes = frozenset(cls.name for cls in corpus.classes if cls.written_inside)
+        """What the loaded profile says is written inside something else.
+
+        Read from the corpus the session was built with, so the judge is held
+        to the same entity boundary the extraction was offered. A second
+        profile moves both together or neither."""
+        self.vocabulary = declared_properties(corpus.classes)
+        """The declared name of every property, by the key the graph holds it under.
+
+        Read from the same corpus for the same reason: what a question is
+        answered against is the vocabulary the extraction was offered, and a
+        name from another collection would be a term this graph has no triple
+        under.
+
+        One map for the two places a property is read rather than a key. A
+        question is put in schema.org's own spelling and the picture draws the
+        same spelling on the edge, so a reader who asks about `requiredQuantity`
+        asks about the line they can see."""
+        self.state = GraphState(value_classes=self.value_classes, vocabulary=self.vocabulary)
         self.tasks: list[TaskRecord] = []
         self.loaded: TaskRecord | None = None
         """The corpus task whose document is in the box.
@@ -262,7 +304,7 @@ class Playground:
         truth. A submission that no longer matches it is a pasted document,
         and a pasted document has no answer to score against."""
         self.outcome: Outcome | None = None
-        self.task_count = task_count
+        self.task_count = self.library.count
         self.call_log: list[dict[str, Any]] = []
         """Every call made this session, oldest first, across every turn.
 
@@ -270,6 +312,21 @@ class Playground:
         one is one turn's bill, and this is the session's history of what was
         asked, so a reader can scroll back through it after the turn that made
         a call is no longer the current one.
+        """
+        self.asked: list[Asked] = []
+        """Every question this session put to the graph, oldest first.
+
+        Here and not in :mod:`~oold_llm_bench.playground.ask`, because a
+        conversation belongs to the tab it is held in: that module is a pure
+        loop a test drives without a server, and a store of its own would be
+        one history for every browser tab the server is holding. Here and not
+        on the chat widget either, because what the widget keeps is rendered
+        markdown, and reading a question back out of its own table of rows
+        would be parsing what was written for a reader.
+
+        Apart from :attr:`chat`, which holds the documents. The two tabs are
+        two conversations about one graph, and a document is not an answer to
+        a question about it.
         """
         self._build_widgets(zen=zen_requested(zen))
         self._load_tasks()
@@ -567,21 +624,14 @@ class Playground:
         return str(getattr(self.chat.active_widget, "value", "") or "")
 
     def _load_tasks(self) -> None:
-        choice = self.corpus_choice.value
-        if choice == "wiki-measurements":
-            self.tasks = wiki_tasks(count=self.task_count)
-        elif choice == "wikidata-schemaorg":
-            self.tasks = wikidata_schemaorg_tasks(count=self.task_count)
-        elif choice == "linked-articles":
-            self.tasks = linked_articles_tasks(count=self.task_count)
-        elif choice == "sequence":
-            # A count of documents in the selector, not of sequences: the
-            # control the rest of this class exposes is `task_count`, and a
-            # second number meaning something else would need its own widget
-            # to explain it.
-            self.tasks = sequence_tasks(self.corpus, count=max(1, self.task_count // SEQUENCE_DOCUMENTS))
-        else:
-            self.tasks = schemaorg_tasks(self.corpus, count=self.task_count)
+        """Fill the task selector from the library, which draws at most once.
+
+        A draw of twelve schema.org documents is 38 seconds and a session is
+        built per browser tab, so this ran on every tab and every reload. The
+        library holds what it drew, and the session holds the list it was
+        handed: the records are frozen and shared, the list is this session's.
+        """
+        self.tasks = self.library.tasks(self.corpus_choice.value)
         self.task_choice.options = [task.id for task in self.tasks]
         if self.tasks:
             self.task_choice.value = self.tasks[0].id
@@ -601,10 +651,18 @@ class Playground:
         self.status_pane.object = self._status_html("loaded", task.id)
 
     def _on_reset(self, _event: Any) -> None:
+        """Put the session back to where a new one starts.
+
+        The question history goes with the graph. What it holds is rows out of
+        a graph that no longer exists, and a follow-up answered in the context
+        of entities nothing on screen still shows would be answering about the
+        previous document.
+        """
         self.state.clear()
         self.vis.clear()
         self.outcome = None
         self.call_log.clear()
+        self.asked.clear()
         self.state_pane.object = state_html(self.state)
         self.status_pane.object = self._status_html("idle", "")
         self._render_readouts()
@@ -717,6 +775,12 @@ class Playground:
         A client that cannot be built comes back as the stop reason a client
         that raised comes back as. Both are the same finding for a reader, and
         :func:`~oold_llm_bench.playground.ask.ask` owns the vocabulary for it.
+
+        What it does change is :attr:`asked`, which is the conversation this
+        tab is holding: a question nobody could ask is not in it, and every
+        question that reached the graph is, answered or not. Which of them the
+        next prompt replays is
+        :func:`~oold_llm_bench.playground.ask.build_messages`'s to decide.
         """
         task = self._task_for(self.typed())
         ran = self.outcome.cell if self.outcome is not None else None
@@ -726,7 +790,16 @@ class Playground:
             enforcement = build_enforcement(ran) if ran is not None else None
         except Exception as exc:
             return Asked(question=text, stop=CLIENT_FAILED, error=f"{type(exc).__name__}: {exc}")
-        return ask(text, self.state, client, enforcement=enforcement)
+        asked = ask(
+            text,
+            self.state,
+            client,
+            enforcement=enforcement,
+            history=self.asked,
+            vocabulary=self.vocabulary,
+        )
+        self.asked.append(asked)
+        return asked
 
     def _answer_message(self, asked: Asked) -> Any:
         """The answer, or where the loop stopped instead of reaching one.
@@ -872,6 +945,11 @@ class Playground:
         Editing a loaded document makes it a pasted one. The expectation
         belongs to the words that were generated from it, and keeping it
         across an edit would score an answer against a document nobody sent.
+
+        Through the library, because the condition pane reads this on every
+        control change and the catalogue shape under a paste took 6 seconds to
+        build. The text is not part of what is kept: the shape is a function
+        of the offered classes, and the document is swapped into it.
         """
         text = document.strip()
         if self.loaded is not None and text == self.loaded.document.strip():
@@ -881,7 +959,7 @@ class Playground:
         # box is refused in `extract`, because running the example and
         # drawing its graph as the user's answer is the one case where the
         # picture is about a document nobody submitted.
-        return paste_task(self.corpus, text.strip() or EXAMPLE, catalogue_set=self.chosen_sets())
+        return self.library.paste(text.strip() or EXAMPLE, catalogue_set=self.chosen_sets())
 
     def _message_for(self, outcome: Outcome, diff: Diff | None = None) -> Any:
         """One answer as the chat reports it, in the view it is reported in.
@@ -1244,7 +1322,12 @@ def serve(
     """Run the interface on a local server.
 
     The schema collection is read once, before the server starts, so a missing
-    one is reported at the command line instead of in a browser tab.
+    one is reported at the command line instead of in a browser tab. The
+    documents the selector offers are drawn there too, for the same reason and
+    one more: drawing them is 38 of the 42 seconds the first page took, and a
+    session is built per browser tab, so every tab and every reload paid it
+    again. Done here it is paid once by whoever started the server, which is
+    also the only person who is waiting at the time.
 
     ``task_count`` is how many documents the task selector offers, for every
     corpus it is pointed at. Raised past the default it reaches further into a
@@ -1264,8 +1347,15 @@ def serve(
     # graph, but re-reading the whole module per tab would make opening one
     # slow for no gain: the collection is frozen and nothing writes to it.
     corpus = load_schemaorg(schemas)
+    library = TaskLibrary(corpus, count=task_count).warm()
+    # The second thing a session builds for itself. The condition pane reads
+    # the catalogue shape a pasted document would be offered, which over all
+    # 906 classes is six seconds, and the document that goes into it is not
+    # part of what is kept, so an empty one warms the same shape the example
+    # in the box will use.
+    library.paste("", catalogue_set=(options or Options()).catalogue_set)
     return pn.serve(
-        lambda: Playground(corpus, options=options, task_count=task_count, zen=zen).view(),
+        lambda: Playground(corpus, options=options, zen=zen, library=library).view(),
         port=port,
         show=show,
         address=address,

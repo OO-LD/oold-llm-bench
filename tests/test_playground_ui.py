@@ -142,6 +142,12 @@ def expected_task(corpus):
 
 @pytest.fixture(scope="module")
 def server():
+    """One server for the module, and where the corpus draw is paid.
+
+    `serve` draws the documents the selector offers before it opens the port,
+    about forty seconds. That is why this fixture is slow and why the pages
+    opened against it are not.
+    """
     from oold_llm_bench.playground.app import serve
 
     port = _free_port()
@@ -150,14 +156,15 @@ def server():
     running.stop()
 
 
-OPEN_MS = 120_000
+OPEN_MS = 30_000
 """How long a session is given to build.
 
-Not a browser's worth of rendering. Every tab is its own session and every
-session draws its own task selector, which is `task_count` documents generated
-out of the schema collection; that takes about thirty-five seconds here, past
-Playwright's own thirty-second default, and the navigation failed before the
-page had been asked for anything.
+A browser's worth of rendering, which is what it is again. A session used to
+draw its own task selector out of the schema collection, about thirty-five
+seconds, and every navigation here failed on Playwright's thirty-second
+default before the page had been asked for anything. The draw happens once in
+the `server` fixture now, so the fixture is the slow part and a page opens in
+about a second.
 """
 
 

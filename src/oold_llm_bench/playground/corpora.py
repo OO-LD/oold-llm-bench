@@ -33,6 +33,7 @@ import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from oold_llm_bench.corpus import schemaorg as so
@@ -57,7 +58,9 @@ __all__ = [
     "SCHEMAS_ENV",
     "MissingSchemas",
     "SchemaCorpus",
+    "TaskLibrary",
     "catalogue_sets",
+    "declared_properties",
     "is_scoreable",
     "linked_articles_tasks",
     "load_schemaorg",
@@ -381,6 +384,119 @@ def sequence_tasks(
     return tasks
 
 
+PASTE_SHAPES = 3
+"""Catalogue shapes a library keeps before it drops the one built first.
+
+Keeping every combination a long session ticked through would be a leak in
+the one place that holds the most per entry: the shape over all 906 classes
+measured 35 MB held, against 2 MB for the demonstration set. Three, because
+what a reader has in play at once is the set they opened on and the one or
+two they are comparing it with, not every set they have ever selected.
+"""
+
+
+def _drawn(corpus: SchemaCorpus, choice: str, count: int) -> list[TaskRecord]:
+    """The documents one named corpus offers a selector."""
+    if choice == "wiki-measurements":
+        return wiki_tasks(count=count)
+    if choice == "wikidata-schemaorg":
+        return wikidata_schemaorg_tasks(count=count)
+    if choice == "linked-articles":
+        return linked_articles_tasks(count=count)
+    if choice == "sequence":
+        # A count of documents in the selector, not of sequences: the control
+        # a caller is given is one number of documents per corpus, and a
+        # second number meaning something else would need its own widget to
+        # explain it.
+        return sequence_tasks(corpus, count=max(1, count // SEQUENCE_DOCUMENTS))
+    return schemaorg_tasks(corpus, count=count)
+
+
+class TaskLibrary:
+    """The documents a selector offers, drawn once and read by every session.
+
+    Generation is the whole of the cost. Twelve schema.org documents measured
+    38 seconds against 1 second for :func:`load_schemaorg` beside them, and a
+    Panel server builds one session object per browser tab, so every tab and
+    every reload drew the same twelve again: three consecutive requests for
+    the first page measured 42.2, 41.4 and 42.7 seconds.
+
+    Shared because a :class:`~oold_llm_bench.tasks.models.TaskRecord` is
+    frozen and a draw is a function of the collection and the seed, so two
+    sessions reading one list cannot see each other through it. What a session
+    keeps of its own is which task it loaded and the graph it folded, and
+    neither is in here.
+
+    Drawn under a lock, so the second tab to ask for a corpus nobody has
+    selected yet waits on the first one's draw rather than spending the same
+    half minute beside it.
+    """
+
+    def __init__(self, corpus: SchemaCorpus, *, count: int = 12) -> None:
+        self.corpus = corpus
+        self.count = count
+        self._held: dict[str, tuple[TaskRecord, ...]] = {}
+        self._shapes: dict[tuple[tuple[str, ...], str], TaskRecord] = {}
+        self._lock = Lock()
+
+    def tasks(self, choice: str) -> list[TaskRecord]:
+        """What one corpus offers, drawn on the first ask and kept after it.
+
+        A fresh list over the kept records every time. The records are frozen
+        and the list holding them is not, so a caller that sorted or trimmed
+        the returned list in place would be editing what every other session
+        reads.
+        """
+        with self._lock:
+            held = self._held.get(choice)
+            if held is None:
+                held = tuple(_drawn(self.corpus, choice, self.count))
+                self._held[choice] = held
+        return list(held)
+
+    def paste(
+        self,
+        document: str,
+        *,
+        catalogue_set: str | Sequence[str] = ALL_CLASSES,
+        task_id: str = "pg-pasted",
+    ) -> TaskRecord:
+        """A pasted document on a catalogue shape built at most once.
+
+        The shape is what costs: 6.1 seconds for `all`, against nothing for
+        the document. It is read out of the box on every control change as
+        well as at session start, so a session that had to build its own paid
+        it again each time a widget moved.
+
+        A server warms the sets it was started with. It cannot warm the rest:
+        a session picks its own, from its widgets and from what its URL asked
+        for, so the first one to name a set builds that shape and every
+        session after it reads the same one.
+        """
+        key = (_set_names(catalogue_set), task_id)
+        with self._lock:
+            shape = self._shapes.get(key)
+            if shape is None:
+                shape = _paste_shape(self.corpus, catalogue_set, task_id)
+                self._shapes[key] = shape
+                while len(self._shapes) > PASTE_SHAPES:
+                    self._shapes.pop(next(iter(self._shapes)))
+        return _with_document(shape, document, task_id)
+
+    def warm(self, *choices: str) -> TaskLibrary:
+        """Draw the named corpora now, so that no session waits for them.
+
+        Called before a server accepts connections, with the corpus the
+        selector opens on. The other four are left to whichever session first
+        selects one: three of them read a harvest obtained outside this
+        repository, and drawing them here would turn a download nobody made
+        into a server that refuses to start.
+        """
+        for choice in choices or (CORPORA[0],):
+            self.tasks(choice)
+        return self
+
+
 NAME_SLOT = "name"
 """The property a pasted document names its entities by.
 
@@ -432,6 +548,21 @@ def paste_task(
 
     The record carries no usable expectation, so nothing scores it. That is
     why the playground shows the score panel only for a corpus task.
+
+    Built in two halves, because only one of them costs anything. The shape
+    over the offered classes measured 6.1 seconds for `all`; swapping the
+    document into it measured nothing at all. :class:`TaskLibrary` keeps the
+    first half and repeats the second, which is why they are separable here.
+    """
+    return _with_document(_paste_shape(corpus, catalogue_set, task_id), document, task_id)
+
+
+def _paste_shape(corpus: SchemaCorpus, catalogue_set: str | Sequence[str], task_id: str) -> TaskRecord:
+    """Everything a pasted document's record holds except the document.
+
+    The answer shape, the branches, the ranges and the described catalogue,
+    all of them functions of the offered classes and none of them of the text
+    in the box.
     """
     catalogue = _catalogue_for(corpus, catalogue_set)
     offered = set(catalogue)
@@ -453,15 +584,24 @@ def paste_task(
     )
     return reference.model_copy(
         update={
-            "document": document,
             "expected": [ExpectedInstance(key="pasted", class_path=catalogue[0], fields={NAME_SLOT: ""})],
-            "corpus": CorpusRef(
-                source=Source.MANUAL,
-                document_id=task_id,
-                content_hash=_hash(document),
-            ),
             "notes": "pasted into the playground; the expectation is a placeholder and is never scored",
             **_naming(_over_the_catalogue(corpus, catalogue), reference, catalogue),
+        }
+    )
+
+
+def _with_document(shape: TaskRecord, document: str, task_id: str) -> TaskRecord:
+    """One catalogue shape as the record for the text that was pasted into it.
+
+    A shallow copy, so the shape's schema and branches are shared rather than
+    rebuilt. They are read and never written: the runner deep-copies the
+    answer schema before it trims one.
+    """
+    return shape.model_copy(
+        update={
+            "document": document,
+            "corpus": CorpusRef(source=Source.MANUAL, document_id=task_id, content_hash=_hash(document)),
         }
     )
 
@@ -540,6 +680,44 @@ def _hash(document: str) -> str:
     return hashlib.sha256(document.encode("utf-8")).hexdigest()
 
 
+def declared_properties(classes: Sequence[so.SchemaClass]) -> dict[str, str]:
+    """The spelling schema.org declares for a property, by its normalised form.
+
+    Everything downstream of the grader keys a property the way
+    :func:`~oold_llm_bench.grading.triples.normalise_property` does, folding
+    case and separators, so ``requiredQuantity`` reaches the graph as
+    ``required_quantity``. That is the right key for comparing two answers and
+    the wrong name for a vocabulary: ``https://schema.org/required_quantity``
+    does not exist, and a query written against schema.org's own spelling
+    matched nothing and said nothing about why.
+
+    Read by the projection a question is put to and by the picture beside it,
+    from this one map. Both ask the same thing of it, and a second mapping
+    kept for the picture alone would be somewhere for the two to drift apart:
+    a reader would be asking about ``requiredQuantity`` and reading an edge
+    drawn under whatever the other list happened to hold.
+
+    Read off the loaded classes rather than a list kept here, because the
+    collection is what the extraction was offered and a second list is a
+    second thing to keep in step with it. The classes and not the
+    :class:`SchemaCorpus` holding them, because the three pools a draw needs
+    are not part of this question.
+
+    A form two declared names share is left out, and the projection then keeps
+    the normalised spelling: one of the two would be wrong on every row of the
+    other, and a name nothing declares is at least a name no query will have
+    been written against by mistake. Measured on schema.org, no pair of the
+    1,438 declared properties collides.
+    """
+    from oold_llm_bench.grading.triples import normalise_property
+
+    seen: dict[str, set[str]] = {}
+    for cls in classes:
+        for prop in (*cls.slots, *cls.links, *cls.nested):
+            seen.setdefault(normalise_property(prop.name), set()).add(prop.name)
+    return {key: next(iter(names)) for key, names in seen.items() if len(names) == 1}
+
+
 def catalogue_sets(corpus: SchemaCorpus) -> dict[str, tuple[str, ...]]:
     """The named class sets a paste may be offered, largest first.
 
@@ -565,6 +743,17 @@ def catalogue_sets(corpus: SchemaCorpus) -> dict[str, tuple[str, ...]]:
     for name, members in sorted(grouped.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         sets[name] = members
     return sets
+
+
+def _set_names(chosen: str | Sequence[str]) -> tuple[str, ...]:
+    """A choice of sets as one key, however it was spelled.
+
+    Sorted and deduplicated for the same reason :func:`_catalogue_for` sorts
+    the members it unions: naming two sets in either order is one choice, so
+    it is one entry in whatever is holding what that choice built.
+    """
+    names = (chosen,) if isinstance(chosen, str) else tuple(chosen)
+    return tuple(sorted(set(names))) or (ALL_CLASSES,)
 
 
 def _catalogue_for(corpus: SchemaCorpus, chosen: str | Sequence[str]) -> tuple[str, ...]:
