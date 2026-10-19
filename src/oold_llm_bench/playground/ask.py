@@ -512,13 +512,30 @@ def _replayed(rounds: Sequence[Round]) -> list[Message]:
     return messages
 
 
-_TERM_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(\(|->)")
-"""A catalogue entry's property lines, which are a name and then its type.
+_TERM_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\s*\(|:\s|\s*->)")
+"""A catalogue entry's property lines, which are a name and then its reading.
 
-Strict about the name, so a class description is not read as a property:
-``Reference documentation for application programming interfaces (APIs).``
-has a bracket in it too, and only a line whose first token is an identifier
-followed by one is a declaration.
+Two shapes, and taking only the first one dropped every relation the graph
+has. A literal slot is written ``name (text)``; a link or an embedded object
+carries its description first, ``step: A single step item ... (link:
+HowToStep)``. Matching on a bracket straight after the name took the 80
+literal slots of a `HowTo` and none of `supply`, `step`, `author` or
+`material`, so a question about what a recipe uses was asked against a
+vocabulary with no way to say "uses". The model answered by scanning every
+string in the store for the word instead, and reported one recipe where the
+graph held two.
+
+Still strict about the name, so a class description is not read as a
+declaration: ``Reference documentation for application programming interfaces
+(APIs).`` has a bracket in it too, and only a line whose first token is an
+identifier followed by a bracket, a colon or an arrow is a property.
+"""
+
+_HEADERS = frozenset({"extends", "reached by"})
+"""Entry lines that look like a declaration and are not.
+
+``extends: CreativeWork`` names the parent, and the same rule that lets a
+link in by its colon would otherwise read it as a property called `extends`.
 """
 
 
@@ -556,7 +573,11 @@ def _entry_terms(entry: str, declared: Mapping[str, str]) -> str:
     lines = entry.splitlines()
     head = lines[0].strip().removeprefix("- ") if lines else ""
     name = head.split(":", 1)[0].split()[0] if head.split() else ""
-    found = [match.group(1) for line in lines[1:] if (match := _TERM_LINE.match(line.strip()))]
+    found = [
+        match.group(1)
+        for line in lines[1:]
+        if (match := _TERM_LINE.match(line.strip())) and match.group(1) not in _HEADERS
+    ]
     terms = ", ".join(_property_term(prop, declared) for prop in dict.fromkeys(found))
     return f"- {_class_term(name)}" + (f": {terms}" if terms else "")
 

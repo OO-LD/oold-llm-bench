@@ -260,6 +260,24 @@ BRACKETED = """- APIReference
   assemblyVersion (text)"""
 """An entry whose description carries a bracket, as schema.org's own does."""
 
+RELATIONAL = """- HowTo
+  Instructions that explain how to achieve a result.
+  extends: CreativeWork
+  name (text)
+  performTime (duration)
+  step: A single step item, or a HowToSection. (link: HowToStep, CreativeWork)
+  supply: A supply consumed when performing instructions. (nested: HowToSupply)
+  author: The author of this content. (link: Person, Organization)"""
+"""An entry carrying relations, which is the shape the real catalogue takes.
+
+Every fixture above it writes a link as ``worksFor -> Organization``, and the
+collection does not: a link or an embedded object carries its description
+first and its reading in brackets at the end. Matching only the arrow and the
+bracket took a `HowTo`'s 80 literal slots and none of its relations, so a
+question about what a recipe uses was asked against a vocabulary with no way
+to say "uses".
+"""
+
 
 def supplied() -> GraphState:
     """A procedure, one supply, and how much of the thing the supply is."""
@@ -520,6 +538,34 @@ class TestPrompt:
         system = build_messages("q", enforcement=described, vocabulary=SCHEMA_ORG)[0].content
         assert "- schema:Person: schema:name, schema:jobTitle, schema:worksFor" in system
         assert "a human being" not in system
+
+    def test_a_relation_is_offered_beside_the_literal_slots(self):
+        """The graph is relations. Offered none of them, the model scanned
+        every string in the store for the word instead, and reported one
+        recipe where the graph held two."""
+        entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL,))
+        system = build_messages("q", enforcement=entry, vocabulary=SCHEMA_ORG)[0].content
+        for term in ("schema:step", "schema:supply", "schema:author"):
+            assert term in system, term
+
+    def test_a_relation_is_offered_under_the_name_the_store_holds(self):
+        entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL,))
+        system = build_messages("q", enforcement=entry, vocabulary={"perform_time": "performTime"})[0].content
+        assert "schema:performTime" in system
+        assert "schema:perform_time" not in system
+
+    def test_the_parent_line_is_not_a_property(self):
+        """`extends: CreativeWork` reads like a relation under the same rule
+        that lets one in, and names the parent rather than a property."""
+        entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL,))
+        system = build_messages("q", enforcement=entry, vocabulary=SCHEMA_ORG)[0].content
+        assert "schema:extends" not in system
+
+    def test_the_description_of_a_relation_is_left_out(self):
+        """Its prose is written for choosing a class, not for querying."""
+        entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL,))
+        system = build_messages("q", enforcement=entry, vocabulary=SCHEMA_ORG)[0].content
+        assert "consumed when performing instructions" not in system
 
     def test_a_class_description_is_not_read_as_a_property(self):
         """It has a bracket in it too. Only a line whose first token is an
