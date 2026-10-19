@@ -3133,9 +3133,10 @@ class TestAskingTheGraph:
         self.asked(playground)
         system = client.sent[0][0].content
         assert "the extraction was offered" in system
-        # As a term and not as the extraction's prose: the model is writing a
-        # query, and what it needs is the name the store matches.
-        assert "- schema:Organization" in system
+        # As a declaration and not as the extraction's prose: the model is
+        # writing a query, so what it needs is the name the store matches and
+        # what that name reaches.
+        assert "schema:Organization a rdfs:Class" in system
 
     def test_nothing_having_run_leaves_the_catalogue_out_rather_than_guessing(self, playground):
         client = self.scripted(playground, {"action": "answer", "sparql": "", "answer": "ok"})

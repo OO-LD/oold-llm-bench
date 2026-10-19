@@ -21,6 +21,7 @@ from oold_llm_bench.playground.ask import (
     ANSWERED,
     CLIENT_FAILED,
     MAX_HISTORY,
+    PREFIXES,
     REPEATED,
     ROUND_LIMIT,
     UNREADABLE,
@@ -267,7 +268,13 @@ RELATIONAL = """- HowTo
   performTime (duration)
   step: A single step item, or a HowToSection. (link: HowToStep, CreativeWork)
   supply: A supply consumed when performing instructions. (nested: HowToSupply)
-  author: The author of this content. (link: Person, Organization)"""
+    item: The thing this supply is for. (link: Product, Substance)
+    requiredQuantity: How much of this supply's item is needed. (nested: QuantitativeValue)
+      value (number)
+      unitText (text)
+    position (integer)
+  author: The author of this content. (link: Person, Organization)
+  reached by: Person.knowsAbout, Organization.makesOffer"""
 """An entry carrying relations, which is the shape the real catalogue takes.
 
 Every fixture above it writes a link as ``worksFor -> Organization``, and the
@@ -276,6 +283,31 @@ first and its reading in brackets at the end. Matching only the arrow and the
 bracket took a `HowTo`'s 80 literal slots and none of its relations, so a
 question about what a recipe uses was asked against a vocabulary with no way
 to say "uses".
+
+Indented under the embedded object, which is the half the names alone could
+not carry. `item` is declared on `HowToSupply` and not on `HowTo`, and it is
+the hop a recipe reaches an ingredient through.
+"""
+
+READINGS = """- Thing
+  A thing, with one slot per reading a literal slot is written with.
+  name (text)
+  size (number)
+  count (integer)
+  free (boolean)
+  born (date)
+  seen (datetime)
+  opens (time)
+  takes (duration)
+  page (url)
+  mail (email)
+  status (enum) one of: open, closed
+  grade (enum): first, second"""
+"""Every literal reading the catalogue writes, in both shapes an enum takes.
+
+``(enum) one of: ...`` is what an entry's own slot line carries and
+``(enum): ...`` what a slot inside an embedded object carries, so the reading
+is not the end of the line and cannot be matched by anchoring to it.
 """
 
 
@@ -530,14 +562,135 @@ class TestPrompt:
     def _agent_installed(self):
         pytest.importorskip("oold.agent.client")
 
-    def test_the_catalogue_is_shown_as_terms_and_not_as_the_extraction_prose(self):
+    def test_the_catalogue_is_shown_as_turtle_and_not_as_the_extraction_prose(self):
         """The extraction's catalogue says what a class is, for choosing one.
         A question is written against a store, so what it needs is the name
-        the store matches and the prefix it is under."""
+        the store matches, the prefix it is under and what it reaches."""
         described = SimpleNamespace(catalogue=("Person", "Movie"), catalogue_text=(DESCRIBED,))
         system = build_messages("q", enforcement=described, vocabulary=SCHEMA_ORG)[0].content
-        assert "- schema:Person: schema:name, schema:jobTitle, schema:worksFor" in system
+        assert "schema:Person a rdfs:Class ; rdfs:subClassOf schema:Thing ." in system
+        assert "schema:jobTitle schema:domainIncludes schema:Person ; schema:rangeIncludes xsd:string ." in system
+        assert (
+            "schema:worksFor schema:domainIncludes schema:Person ; schema:rangeIncludes schema:Organization ." in system
+        )
         assert "a human being" not in system
+
+    def test_the_catalogue_block_is_turtle_a_parser_accepts(self):
+        """Written as a notation and not as a notation-shaped list, so a
+        reader can put the block through a parser and a model is reading a
+        syntax it has seen rather than one this module invented."""
+        from rdflib import Graph as RdfGraph
+
+        entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL, READINGS))
+        system = build_messages("q", enforcement=entry, vocabulary=SCHEMA_ORG)[0].content
+        block = system.split("What was offered is not what an answer used:\n")[1].split("\n\n")[0]
+        graph = RdfGraph().parse(
+            data="\n".join(f"@prefix {prefix}: <{namespace}> ." for prefix, namespace in PREFIXES.items())
+            + "\n"
+            + block,
+            format="turtle",
+        )
+        assert len(graph) > 0
+
+    def test_a_relation_that_carries_a_qualifier_is_two_declarations(self):
+        """The shape the whole extraction is built on, and the prompt that
+        queries it described the projection and never this.
+
+        Asked which recipes use milk, the model wrote `?howto ?prop <Milk>`,
+        got no rows because a recipe reaches an ingredient through a supply,
+        and reported that the graph holds no recipes using milk. It holds
+        two. The two-step join is now derivable rather than described: the
+        range of `supply` is the domain of `item`.
+        """
+        entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL,))
+        system = build_messages("q", enforcement=entry, vocabulary=SCHEMA_ORG)[0].content
+        assert "schema:supply schema:domainIncludes schema:HowTo ; schema:rangeIncludes schema:HowToSupply ." in system
+        assert "schema:item schema:domainIncludes schema:HowToSupply ;" in system
+
+    def test_the_two_step_pattern_is_not_spelled_out_beside_the_ranges(self):
+        """It was a pattern to copy because the catalogue was names only. The
+        ranges say it per property, and the same thing in two places is the
+        one that goes stale."""
+        system = build_messages("q")[0].content
+        assert "?between ?role ?object" not in system
+        assert "Binding nothing reads exactly like the graph not holding the fact." in system
+
+    def test_a_property_of_an_embedded_object_is_not_a_property_of_the_entry(self):
+        """Read flat, every indented line came out declared on the class at
+        the head of the entry, so `HowTo` appeared to hold `item` and the
+        store did not. A query joining a recipe straight to an ingredient
+        binds nothing, which reads as the graph not holding the fact."""
+        entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL,))
+        system = build_messages("q", enforcement=entry, vocabulary=SCHEMA_ORG)[0].content
+        said = next(line for line in system.splitlines() if line.startswith("schema:item "))
+        assert said == (
+            "schema:item schema:domainIncludes schema:HowToSupply ; "
+            "schema:rangeIncludes schema:Product, schema:Substance ."
+        )
+
+    def test_an_embedded_object_inside_one_opens_a_block_of_its_own(self):
+        """`requiredQuantity` ranges over a quantity and the quantity's own
+        slots are indented under it, so `value` is declared there and
+        `position`, back at the outer indent, on the supply again."""
+        entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL,))
+        system = build_messages("q", enforcement=entry, vocabulary=SCHEMA_ORG)[0].content
+        assert "schema:value schema:domainIncludes schema:QuantitativeValue ;" in system
+        assert "schema:position schema:domainIncludes schema:HowToSupply ;" in system
+
+    def test_a_class_only_an_embedded_object_names_is_declared_too(self):
+        """`HowToSupply` is never offered as a class to choose and is what the
+        graph types the node between a recipe and an ingredient as."""
+        entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL,))
+        system = build_messages("q", enforcement=entry, vocabulary=SCHEMA_ORG)[0].content
+        assert "schema:HowToSupply a rdfs:Class ." in system
+
+    def test_a_literal_reading_becomes_an_xsd_type(self):
+        entry = SimpleNamespace(catalogue=("Thing",), catalogue_text=(READINGS,))
+        system = build_messages("q", enforcement=entry)[0].content
+        for prop, xsd in (
+            ("name", "string"),
+            ("size", "decimal"),
+            ("count", "integer"),
+            ("free", "boolean"),
+            ("born", "date"),
+            ("seen", "dateTime"),
+            ("opens", "time"),
+            ("takes", "duration"),
+            ("page", "anyURI"),
+            ("mail", "string"),
+        ):
+            assert f"schema:{prop} schema:domainIncludes schema:Thing ; schema:rangeIncludes xsd:{xsd} ." in system
+
+    def test_an_enumerated_slot_is_a_string_and_its_members_are_dropped(self):
+        """XSD has no datatype for a closed member list, and the members are
+        what a catalogue in every prompt cannot afford: one slot of
+        `CreativeWork` lists seventeen of them on one line."""
+        entry = SimpleNamespace(catalogue=("Thing",), catalogue_text=(READINGS,))
+        system = build_messages("q", enforcement=entry)[0].content
+        assert "schema:status schema:domainIncludes schema:Thing ; schema:rangeIncludes xsd:string ." in system
+        assert "schema:grade schema:domainIncludes schema:Thing ; schema:rangeIncludes xsd:string ." in system
+        assert "open, closed" not in system
+        assert "first, second" not in system
+
+    def test_a_property_two_classes_declare_is_one_statement_with_two_domains(self):
+        """Grouped by property and not by class, measured on size: over the
+        demonstration set the first is 48,102 characters and the second
+        85,913, because a property on nine classes repeats its ranges nine
+        times."""
+        two = SimpleNamespace(catalogue=("Person", "HowTo"), catalogue_text=(DESCRIBED, RELATIONAL))
+        system = build_messages("q", enforcement=two, vocabulary=SCHEMA_ORG)[0].content
+        assert (
+            "schema:name schema:domainIncludes schema:Person, schema:HowTo ; schema:rangeIncludes xsd:string ."
+            in system
+        )
+
+    def test_the_incoming_edges_line_is_not_a_property(self):
+        """`reached by: Person.knowsAbout, ...` is paths rather than terms,
+        and every one of them is declared by the entry it comes from."""
+        entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL,))
+        system = build_messages("q", enforcement=entry, vocabulary=SCHEMA_ORG)[0].content
+        assert "reached_by" not in system
+        assert "knowsAbout" not in system
 
     def test_a_relation_is_offered_beside_the_literal_slots(self):
         """The graph is relations. Offered none of them, the model scanned
@@ -554,12 +707,16 @@ class TestPrompt:
         assert "schema:performTime" in system
         assert "schema:perform_time" not in system
 
-    def test_the_parent_line_is_not_a_property(self):
+    def test_the_parent_line_is_the_class_hierarchy_and_not_a_property(self):
         """`extends: CreativeWork` reads like a relation under the same rule
-        that lets one in, and names the parent rather than a property."""
+        that lets one in. With the ranges written out there is somewhere for
+        it to go: the graph types a node by the class an answer claimed, so a
+        question about procedures reaches a recipe through what that class is
+        under."""
         entry = SimpleNamespace(catalogue=("HowTo",), catalogue_text=(RELATIONAL,))
         system = build_messages("q", enforcement=entry, vocabulary=SCHEMA_ORG)[0].content
         assert "schema:extends" not in system
+        assert "schema:HowTo a rdfs:Class ; rdfs:subClassOf schema:CreativeWork ." in system
 
     def test_the_description_of_a_relation_is_left_out(self):
         """Its prose is written for choosing a class, not for querying."""
@@ -573,14 +730,19 @@ class TestPrompt:
         system = build_messages("q", enforcement=SimpleNamespace(catalogue=None, catalogue_text=(BRACKETED,)))[
             0
         ].content
-        assert "- schema:APIReference: schema:assembly_version" in system
+        assert (
+            "schema:assembly_version schema:domainIncludes schema:APIReference ; schema:rangeIncludes xsd:string ."
+            in system
+        )
         assert "Reference documentation" not in system
 
     def test_a_catalogue_with_no_entries_is_the_class_names_as_terms(self):
+        """Nothing is declared about them, because nothing was said about
+        them. A bare identifier is still a class a query can type a node by."""
         bare = SimpleNamespace(catalogue=("Person", "Movie"), catalogue_text=None)
         system = build_messages("q", enforcement=bare)[0].content
-        assert "- schema:Person" in system
-        assert "- schema:Movie" in system
+        assert "schema:Person a rdfs:Class ." in system
+        assert "schema:Movie a rdfs:Class ." in system
 
     def test_the_entries_are_read_off_a_real_enforcement_condition(self):
         """A stand-in carrying the two attributes this module reads would pass
@@ -588,9 +750,10 @@ class TestPrompt:
         from oold.agent.enforcement import arm
 
         condition = arm("catalog-flat-enforced", ("Person",))
-        assert "- schema:Person" in build_messages("q", enforcement=condition)[0].content
+        assert "schema:Person a rdfs:Class ." in build_messages("q", enforcement=condition)[0].content
         described = condition.with_catalogue_text((DESCRIBED,))
-        assert "- schema:Person: schema:name" in build_messages("q", enforcement=described)[0].content
+        system = build_messages("q", enforcement=described)[0].content
+        assert "schema:name schema:domainIncludes schema:Person" in system
 
     def test_nothing_offered_means_no_catalogue_section(self):
         """A no-catalog arm shows the extraction no class list, and a question

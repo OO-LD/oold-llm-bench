@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from rdflib import RDF, RDFS, SKOS, Literal, Namespace, URIRef
+from rdflib import RDF, RDFS, SKOS, XSD, Literal, Namespace, URIRef
 from rdflib import Graph as RdfGraph
 
 from oold_llm_bench.grading.triples import normalise_property
@@ -82,12 +82,18 @@ PREFIXES: dict[str, str] = {
     "rdfs": str(RDFS),
     "skos": str(SKOS),
     "oold": str(TERM),
+    "xsd": str(XSD),
 }
 """Bound on every projected graph, so a query needs no ``PREFIX`` line.
 
 :meth:`rdflib.Graph.query` resolves prefixes against the graph's own namespace
 manager, which means a model that writes ``schema:name`` is answered rather
 than refused. A query that declares its own prefixes still works.
+
+``xsd`` is here because the catalogue block writes it: a literal reading in
+the offered vocabulary comes out as ``schema:rangeIncludes xsd:string``, and a
+prefix shown in the prompt and unbound on the graph is a query the model
+writes against what it was told and the store refuses.
 """
 
 MAX_ROUNDS = 6
@@ -162,8 +168,26 @@ _PROJECTION = """The graph is the extraction as it stands, projected to RDF:
 - oold:kind is "entity" for something an answer reported and "missing" for something a link named and no
   answer ever reported
 
+Binding nothing reads exactly like the graph not holding the fact. A relation that carries a qualifier
+of its own is a node rather than an edge, and such a node usually has no name, because it is not a
+thing: follow the ranges in the catalogue below, where the property reaching the object is declared on
+the class the first property ranges over, and join in as many steps as they say.
+
 Ask the graph what it holds rather than assuming it: an answer may have written a property no class
 declares, and an entity may carry a class, no class, or one nothing else uses."""
+"""What the projection does, said once, where the catalogue cannot say it.
+
+The middle paragraph used to spell the two-step join out as a pattern to
+copy, because the catalogue was a list of property names and a chain of two
+properties was not derivable from it. :func:`_catalogue_section` now declares
+every range, so ``schema:supply schema:rangeIncludes schema:HowToSupply``
+beside ``schema:item schema:domainIncludes schema:HowToSupply`` is the chain,
+written once per property instead of described in prose that fits one shape.
+
+What is left is the part no schema states: that a query binding nothing looks
+the same as a graph holding nothing, and that an intermediate node usually
+carries no name to recognise it by.
+"""
 
 _BINDINGS = "These prefixes are bound on the graph, so a query runs without declaring them:\n" + "\n".join(
     f"PREFIX {prefix}: <{namespace}>" for prefix, namespace in PREFIXES.items()
@@ -173,12 +197,16 @@ _BINDINGS = "These prefixes are bound on the graph, so a query runs without decl
 The graph answers a query that declares no prefix because
 :func:`project` binds them on it, which makes every query in the chat one that
 does not run anywhere else. A reader copying one into a triple store needs
-these five lines, and a model asked to write schema.org is owed the namespace
-it is writing against.
+every one of these lines, and a model asked to write schema.org is owed the
+namespace it is writing against.
 """
 
 _CATALOGUE = (
-    "The vocabulary the extraction was offered, in the spelling the graph holds it under. "
+    "The vocabulary the extraction was offered, as Turtle, in the spelling the graph holds it under. "
+    "schema:domainIncludes and schema:rangeIncludes rather than rdfs:domain and rdfs:range, because a "
+    "property here is declared on several classes and reaches several. A range that is a class is a node "
+    "to join to, so a chain of two properties is readable off the ranges; a range that is xsd: says what "
+    "the value means and not how the store types it, which is a plain literal throughout. "
     "What was offered is not what an answer used:"
 )
 
@@ -512,7 +540,45 @@ def _replayed(rounds: Sequence[Round]) -> list[Message]:
     return messages
 
 
-_TERM_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\s*\(|:\s|\s*->)")
+_LITERAL_RANGES: dict[str, str] = {
+    "text": "string",
+    "number": "decimal",
+    "integer": "integer",
+    "boolean": "boolean",
+    "date": "date",
+    "datetime": "dateTime",
+    "time": "time",
+    "duration": "duration",
+    "url": "anyURI",
+    "email": "string",
+    "enum": "string",
+}
+"""The readings a literal slot is written with, and the XSD type each becomes.
+
+Eleven, which is every member of
+:class:`~oold_llm_bench.corpus.schemaorg.Kind`, because
+:func:`~oold_llm_bench.corpus.schemaorg.catalogue_entry` writes
+``slot.kind.value`` into the bracket and nothing else can appear there. Taken
+off the enum rather than guessed from the entries: measured over the nine
+classes of the demonstration set, the readings that occur are `text`, `url`,
+`number`, `date`, `integer`, `enum`, `datetime`, `boolean`, `email`, `duration`
+and `time`, and a list written from one catalogue would be short the day
+another one is offered.
+
+``number`` is `xsd:decimal` and not `xsd:double`, because a generated value is
+written with two places and a decimal reads back as what the document said.
+Two readings have no XSD type of their own and are `xsd:string`: `email`,
+which XSD has no datatype for, and `enum`, which is a closed member list and
+not a datatype at all. The members are dropped with it. One enumerated slot of
+`CreativeWork` lists seventeen of them on one line, and a catalogue that goes
+into every prompt cannot carry the closed sets of every slot it names.
+
+What the store holds is a plain literal in every case, which
+:data:`_CATALOGUE` says beside the block: a range here is what the value means
+and not a datatype a query may match on.
+"""
+
+_PROPERTY_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\s*\(|:\s|\s*->)")
 """A catalogue entry's property lines, which are a name and then its reading.
 
 Two shapes, and taking only the first one dropped every relation the graph
@@ -531,24 +597,70 @@ declaration: ``Reference documentation for application programming interfaces
 identifier followed by a bracket, a colon or an arrow is a property.
 """
 
-_HEADERS = frozenset({"extends", "reached by"})
-"""Entry lines that look like a declaration and are not.
+_READING = re.compile(
+    r"\((?:(" + "|".join(_LITERAL_RANGES) + r")|(link|nested):\s*([^()]*))\)|->\s*([A-Za-z][\w, ]*?)\s*$"
+)
+"""The range of one property line, which is the last bracket on it.
 
-``extends: CreativeWork`` names the parent, and the same rule that lets a
-link in by its colon would otherwise read it as a property called `extends`.
+The last and not the first. A description reaches the entry ahead of the
+reading and carries brackets of its own: ``step: A single step item (as
+HowToStep, text, document, video, etc.) or a HowToSection. (link: HowTo)``
+would be read as ranging over `as HowToStep` by a pattern that stopped at the
+first one. Counted over the demonstration set, 547 of the 1,757 bracketed
+groups in those nine entries are prose and 1,210 are readings.
+
+Not anchored to the end either, because an enumerated slot writes its members
+after the bracket: ``digitalSourceType (enum): AlgorithmicMediaDigitalSource,
+...``, and at the top of an entry ``(enum) one of: ...``.
+
+The arrow is the fourth form and the only one no generated catalogue writes.
+It is what a hand-written entry uses, ``worksFor -> Organization``, and
+reading it costs one alternative.
+"""
+
+_PARENT = "extends:"
+"""An entry line that looks like a declaration and is the class hierarchy.
+
+``extends: CreativeWork`` names the parent, and the same rule that lets a link
+in by its colon would otherwise read it as a property called `extends`. With
+the ranges written out it has somewhere to go rather than being dropped: the
+graph types a node by the class an answer claimed, so a question about
+procedures reaches a recipe only through what that class is under.
+"""
+
+_INCOMING = "reached by:"
+"""An entry line that looks like a declaration and is already stated.
+
+``reached by: Event.subEvent, HowTo.step.recordedAt, ...`` is incoming edges,
+written as paths rather than as terms, and every one of them is a property
+some other entry declares with the domain it is declared on. Rendered here it
+would be the same statements a second time in a notation that is not Turtle.
+"""
+
+_NESTED_INDENT = 2
+"""Spaces a described class's own properties sit at, and the step inwards.
+
+:func:`~oold_llm_bench.corpus.schemaorg._nested_block` writes the properties
+of an embedded object's class under the line naming it, indented. So an
+indented line is a declaration on the class that line ranges over and not on
+the class at the head of the entry: `item` sits under `supply` and belongs to
+`HowToSupply`, which is exactly the hop a recipe reaches an ingredient
+through. Read flat, all 359 properties of the demonstration set came out
+declared on the nine classes at the heads of the entries, so `HowTo` appeared
+to hold `item` directly and the store did not.
 """
 
 
 def _catalogue_section(enforcement: Any, declared: Mapping[str, str]) -> str | None:
-    """The offered vocabulary as terms a query can be written in.
+    """The offered vocabulary as Turtle a query can be written against.
 
     Not as the extraction prompt renders it, which is what this was. That
     prose is written for choosing a class for an entity; here the model is
     writing SPARQL against a store, and what it needs is which names it may
-    put in a query and how they are spelled there. Shown ``requiredQuantity``
-    in prose while the store held ``required_quantity``, a correct query bound
-    nothing and said nothing about why, which is the same failure from the
-    other end.
+    put in a query, how they are spelled there, and what they reach. Shown
+    ``requiredQuantity`` in prose while the store held ``required_quantity``,
+    a correct query bound nothing and said nothing about why, which is the
+    same failure from the other end.
 
     Read off the extraction's own catalogue and not off a second list, so what
     the question is told was offered is what was offered. Read by attribute,
@@ -560,26 +672,147 @@ def _catalogue_section(enforcement: Any, declared: Mapping[str, str]) -> str | N
     entries = getattr(enforcement, "catalogue_text", None)
     catalogue = getattr(enforcement, "catalogue", None)
     if entries:
-        lines = [_entry_terms(entry, declared) for entry in entries]
+        block = _turtle(entries, declared)
     elif catalogue:
-        lines = [f"- {_class_term(name)}" for name in catalogue]
+        block = "\n".join(f"{_class_term(name)} a rdfs:Class ." for name in catalogue)
     else:
         return None
-    return f"{_CATALOGUE}\n" + "\n".join(lines)
+    return f"{_CATALOGUE}\n{block}" if block else None
 
 
-def _entry_terms(entry: str, declared: Mapping[str, str]) -> str:
-    """One described class as its own term and the terms it declares."""
+def _turtle(entries: Sequence[str], declared: Mapping[str, str]) -> str:
+    """Every described class and every property they declare, as statements.
+
+    Grouped by property and not by class, measured on size: one statement per
+    property carrying all its domains is 48,102 characters over the
+    demonstration set, and the same content with a statement per class and
+    property pair is 82,865, because a property on 37 classes repeats its
+    ranges 37 times. The flat list of names this replaces was 12,348, so the
+    ranges cost 3.9 times what the names did and this block goes into every
+    prompt.
+
+    What grouping by property gives up is which range belongs with which
+    domain, for a property declared twice over different classes. `step` is
+    the one in the demonstration set, a link to `HowTo` on one line and an
+    embedded `HowToSection` or `HowToStep` on another, and the pairing is lost
+    in a union of three ranges. Grouping the other way would keep it, at
+    34,763 characters for that one property.
+    """
+    classes: dict[str, list[str]] = {}
+    properties: dict[str, tuple[list[str], list[str]]] = {}
+    for entry in entries:
+        _read_entry(entry, classes, properties, declared)
+    lines = [_class_statement(name, parents) for name, parents in classes.items()]
+    lines += [_property_statement(term, *held) for term, held in properties.items()]
+    return "\n".join(line for line in lines if line)
+
+
+def _read_entry(
+    entry: str,
+    classes: dict[str, list[str]],
+    properties: dict[str, tuple[list[str], list[str]]],
+    declared: Mapping[str, str],
+) -> None:
+    """One described class, folded into the classes and properties so far.
+
+    Written into the caller's two dicts rather than returned and merged,
+    because a property is declared by several entries and the statement is one
+    per property: over the demonstration set `name` comes out on 37 of the 39
+    classes the nine entries name between them.
+    """
     lines = entry.splitlines()
     head = lines[0].strip().removeprefix("- ") if lines else ""
     name = head.split(":", 1)[0].split()[0] if head.split() else ""
-    found = [
-        match.group(1)
-        for line in lines[1:]
-        if (match := _TERM_LINE.match(line.strip())) and match.group(1) not in _HEADERS
-    ]
-    terms = ", ".join(_property_term(prop, declared) for prop in dict.fromkeys(found))
-    return f"- {_class_term(name)}" + (f": {terms}" if terms else "")
+    if not name:
+        return
+    classes.setdefault(name, [])
+    owners: dict[int, tuple[str, ...]] = {_NESTED_INDENT: (name,)}
+    for raw in lines[1:]:
+        text = raw.strip()
+        if not text:
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        holders = owners.get(indent, (name,))
+        if text.startswith(_PARENT):
+            for holder in holders:
+                _merge(classes.setdefault(holder, []), _listed(text[len(_PARENT) :]))
+            continue
+        if text.startswith(_INCOMING):
+            continue
+        declaration = _declaration(text)
+        if declaration is None:
+            continue
+        prop, ranges, nested = declaration
+        domains, reaches = properties.setdefault(_property_term(prop, declared), ([], []))
+        for holder in holders:
+            classes.setdefault(holder, [])
+            _merge(domains, [_class_term(holder)])
+        _merge(reaches, ranges)
+        if nested:
+            owners[indent + _NESTED_INDENT] = nested
+
+
+def _declaration(text: str) -> tuple[str, list[str], tuple[str, ...]] | None:
+    """One line as a property, what it ranges over, and what it embeds.
+
+    ``None`` for a line that declares nothing, which is a class description,
+    a blank or anything else prose can be. Both halves have to agree: a line
+    naming an identifier and carrying no reading is a sentence that begins
+    with one word, and a reading with no name in front of it is a bracket in
+    a description.
+    """
+    named = _PROPERTY_LINE.match(text)
+    if named is None:
+        return None
+    found = list(_READING.finditer(text))
+    if not found:
+        return None
+    kind, relation, reaches, arrow = found[-1].groups()
+    if kind:
+        return named.group(1), [_short(XSD[_LITERAL_RANGES[kind]])], ()
+    ranges = tuple(_listed(reaches if reaches is not None else arrow or ""))
+    return named.group(1), [_class_term(one) for one in ranges], ranges if relation == "nested" else ()
+
+
+def _class_statement(name: str, parents: Sequence[str]) -> str:
+    """One class, and what it is under where an entry said so.
+
+    Every class at the head of an entry, and every class an embedded object
+    stands for. `HowToSupply` is one of the second kind: never offered as a
+    class to choose, and what the graph types the node between a recipe and an
+    ingredient as, so a query that cannot name it cannot ask the question.
+    """
+    said = f"{_class_term(name)} a rdfs:Class"
+    if parents:
+        said += " ; rdfs:subClassOf " + ", ".join(_class_term(one) for one in parents)
+    return said + " ."
+
+
+def _property_statement(term: str, domains: Sequence[str], ranges: Sequence[str]) -> str:
+    """One property, every class it is declared on and everything it reaches.
+
+    ``schema:domainIncludes`` and ``schema:rangeIncludes`` rather than
+    ``rdfs:domain`` and ``rdfs:range``. schema.org declares its own two for
+    the reason this catalogue needs them: in the demonstration set `item` is
+    declared on four classes and ranges over nine, and under RDFS semantics
+    that would make every subject of `item` an instance of all four and every
+    object an instance of all nine.
+    """
+    said: list[str] = []
+    if domains:
+        said.append(f"schema:domainIncludes {', '.join(domains)}")
+    if ranges:
+        said.append(f"schema:rangeIncludes {', '.join(ranges)}")
+    return f"{term} " + " ; ".join(said) + " ." if said else ""
+
+
+def _listed(text: str) -> list[str]:
+    return [one.strip() for one in text.split(",") if one.strip()]
+
+
+def _merge(held: list[str], found: Sequence[str]) -> None:
+    """Append what is not there, keeping the order the entries wrote it in."""
+    held.extend(one for one in found if one not in held)
 
 
 def _class_term(name: str) -> str:
