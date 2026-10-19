@@ -9,10 +9,6 @@
       "x-graph-single": true,
       "$comment": "Functional: a quantity has one value and one unit. Left many, a package's content was filed as a second element of the supply's amount."
     },
-    "unitCode": {
-      "x-graph-single": true,
-      "$comment": "Functional: a quantity has one value and one unit. Left many, a package's content was filed as a second element of the supply's amount."
-    },
     "minValue": {
       "x-graph-single": true,
       "$comment": "Functional: a quantity has one value and one unit. Left many, a package's content was filed as a second element of the supply's amount."

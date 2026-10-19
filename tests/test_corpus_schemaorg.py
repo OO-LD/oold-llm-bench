@@ -3026,7 +3026,15 @@ class TestAnEmbeddedObjectHoldsWhatItInherits:
 
     def test_the_quantity_carries_its_own_properties(self):
         quantity = self._supply(2)["requiredQuantity"].get("properties") or {}
-        assert {"unitCode", "unitText", "minValue", "maxValue"} <= set(quantity)
+        assert {"value", "unitText", "minValue", "maxValue"} <= set(quantity)
+
+    def test_the_quantity_offers_one_slot_for_the_unit_and_not_two(self):
+        """A page writes `ml` and never `MLT`. Offering the code beside the
+        text is a second slot for a fact the first already holds, and it is
+        also the slot whose presence decided whether the reader kept the
+        measurement as a node or folded it to a string."""
+        quantity = self._supply(2)["requiredQuantity"].get("properties") or {}
+        assert "unitCode" not in quantity
 
     def test_the_amount_itself_is_offered_under_either_reading(self):
         """It used to need the stricter one, and that cost the corpus its point.
