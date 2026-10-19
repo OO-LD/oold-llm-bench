@@ -3286,8 +3286,14 @@ class TestThePreferenceIsAPatch:
             name: tuple(ref.get("$ref", "")[: -len(".schema.json")] for ref in (schema.get("allOf") or []))
             for name, schema in full.items()
         }
+        # Through `resolve`'s own reading of what is written inside, because a
+        # rule selecting on that is handed the answer rather than working it
+        # out from the patch it is helping to build.
+        from oold_llm_bench.corpus.preferences import _descendants, load, roots
+
+        inside = _descendants(roots(load()), full, lineage)
         for rule in rules():
-            assert expand([rule], full, lineage), rule
+            assert expand([rule], full, lineage, inside), rule
 
     def test_a_rule_and_the_files_it_replaces_merge_the_same(self):
         """The acceptance condition for stating a preference once.

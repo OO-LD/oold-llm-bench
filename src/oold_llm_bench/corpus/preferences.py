@@ -155,6 +155,7 @@ def expand(
     stated: Sequence[dict[str, Any]],
     raw: Mapping[str, dict[str, Any]],
     parents: Mapping[str, Sequence[str]],
+    inside: frozenset[str] = frozenset(),
 ) -> dict[str, dict[str, Any]]:
     """Rules, resolved against one collection, as a patch keyed by class.
 
@@ -165,13 +166,17 @@ def expand(
     Resolved against the collection and not against a list written by hand,
     which is the point: a class added to the vocabulary falls under the rules
     that describe it without anyone editing the profile.
+
+    ``inside`` is what the profile's own class files already settled: every
+    class written inside another. A rule cannot read that off the patch it is
+    helping to build, so :func:`resolve` works it out first and hands it over.
     """
     found: dict[str, dict[str, Any]] = {}
     for rule in stated:
         body = rule.get("patch")
         if not isinstance(body, dict):
             continue
-        for name in _selected(rule.get("select") or {}, raw, parents):
+        for name in _selected(rule.get("select") or {}, raw, parents, inside):
             found[name] = _combine(found.get(name), body)
     return found
 
@@ -180,15 +185,18 @@ def _selected(
     select: Mapping[str, Any],
     raw: Mapping[str, dict[str, Any]],
     parents: Mapping[str, Sequence[str]],
+    inside: frozenset[str] = frozenset(),
 ) -> list[str]:
     """The classes one rule's selector names, in the collection's order.
 
-    Three selectors, which is what the per-class files already assert between
+    Four selectors, which is what the per-class files already assert between
     them. ``below`` is a subtree, inclusive, which is the shape the
     written-inside roots are. ``declaring`` is every class that holds the
     property, whether it declares it or takes it from an ancestor, which is
-    the shape a statement about a property has. ``classes`` is the escape
-    hatch for a claim that really is about a list of classes.
+    the shape a statement about a property has. ``written_inside`` is every
+    class the profile's own roots reach, which is the shape a claim about
+    things with no identity has. ``classes`` is the escape hatch for a claim
+    that really is about a list of classes.
 
     A rule naming several is their intersection, so "every process class that
     holds `material`" is sayable.
@@ -200,6 +208,8 @@ def _selected(
         chosen &= _below(str(select["below"]), raw, parents)
     if "declaring" in select:
         chosen &= _declaring(str(select["declaring"]), raw, parents)
+    if select.get("written_inside"):
+        chosen &= inside
     return [name for name in raw if name in chosen]
 
 
@@ -251,8 +261,28 @@ def resolve(
     The one place the two halves are put together. Read apart, a caller sees
     whichever half it happened to ask for, and a claim moved from five files
     into one rule stops being visible to it without anything failing.
+
+    The class files are read first so a rule can select on what they settled.
+    Which classes are written inside another is one such thing: the roots are
+    declared per class, the subtree follows from the collection, and a rule
+    saying "nothing written inside is a thing somebody owns" has to be told
+    the answer rather than work it out from the patch it is building.
     """
-    return layer(expand(rules(directories), raw, parents), load(directories))
+    held = load(directories)
+    inside = _descendants(roots(held), raw, parents)
+    return layer(expand(rules(directories), raw, parents, inside), held)
+
+
+def _descendants(
+    seeds: Sequence[str],
+    raw: Mapping[str, dict[str, Any]],
+    parents: Mapping[str, Sequence[str]],
+) -> frozenset[str]:
+    """Every class the seeds reach, the seeds included."""
+    found: set[str] = set()
+    for seed in seeds:
+        found |= _below(str(seed), raw, parents)
+    return frozenset(found)
 
 
 def layer(under: dict[str, dict[str, Any]], over: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:

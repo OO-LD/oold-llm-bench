@@ -1,0 +1,15 @@
+[
+  {
+    "$comment": "Nothing written inside another thing is a thing somebody owns, and none of them has an address on the web. schema.org puts `owner` and `url` on `Thing`, so every class inherits them: all 79 classes this profile writes inside another carry both. Offered them, a model files the document's own author on the relation rather than on the work. Measured on one recipe reading `Cake recipe, by Simon`: Simon came back as the `owner` of each of the three HowToSupply objects and as the author of nothing, so the graph said three amounts had an owner and the recipe had no author. `name` and `alternateName` are already removed on the two supply classes for the same reason, stated there one class at a time; this is that claim made once, about the kind of class rather than about two of them.",
+    "evidence": "measured",
+    "select": {
+      "written_inside": true
+    },
+    "patch": {
+      "properties": {
+        "owner": null,
+        "url": null
+      }
+    }
+  }
+]
