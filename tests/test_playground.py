@@ -2592,6 +2592,20 @@ class TestWhatZenDefaultsTo:
         assert self._started(zen=True).model.value == DEMO_MODEL
         assert self._started().model.value != DEMO_MODEL
 
+    def test_a_question_is_asked_by_the_model_that_queries_best(self):
+        """Extracting and querying are different jobs. On one graph and one
+        question, gpt-5-mini answered in a single traversal and the model
+        that extracts fastest reported no recipes where there were two."""
+        from oold_llm_bench.playground.app import ASK_MODEL, DEMO_MODEL
+
+        assert ASK_MODEL != DEMO_MODEL
+
+    def test_the_asking_model_is_one_the_catalogue_declares(self):
+        from oold_llm_bench.playground.app import ASK_MODEL
+        from oold_llm_bench.playground.session import model_names
+
+        assert ASK_MODEL in model_names()
+
     def test_the_demonstration_model_is_one_the_catalogue_declares(self):
         """Named as a string, so a typo is a run that dies at the first call
         rather than a picker with a value nothing can resolve."""
@@ -2971,6 +2985,37 @@ class TestAskingTheGraph:
 
     def asked(self, playground, question: str = "Who is in the graph?") -> str:
         return asyncio.run(playground._on_question(question, "You", None)).object
+
+    def test_the_client_is_built_for_the_asking_model(self, playground):
+        """Not for the one that extracted. A session whose runs are on one
+        model asks on another, and the only thing on screen saying so is the
+        answer being right."""
+        from oold_llm_bench.playground.app import ASK_MODEL
+
+        seen: list[str] = []
+
+        def watching(cell, task, choice):
+            seen.append(cell.model.model)
+            return ScriptedClient({"action": "answer", "sparql": "", "answer": "none"})
+
+        playground.client_for = watching
+        self.drawn(playground)
+        self.asked(playground)
+        assert seen == [ASK_MODEL]
+
+    def test_the_catalogue_still_comes_from_the_run_and_not_from_the_asker(self, playground):
+        """Two cells on purpose: the client is the asking model's, what the
+        question may name is what the extraction was offered."""
+        from oold_llm_bench.playground.app import ASK_MODEL
+
+        held: list[str] = []
+        playground.client_for = lambda cell, task, choice: (
+            held.append(cell.model.model) or ScriptedClient({"action": "answer", "sparql": "", "answer": "none"})
+        )
+        self.drawn(playground)
+        self.asked(playground)
+        assert held == [ASK_MODEL]
+        assert playground.current_options().model != ASK_MODEL
 
     def test_the_question_chat_is_a_tab_beside_the_document_chat(self, playground):
         assert list(playground.chats) == [playground.chat, playground.ask_chat]

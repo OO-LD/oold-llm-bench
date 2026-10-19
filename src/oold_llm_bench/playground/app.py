@@ -198,6 +198,33 @@ not" and nothing finer. `gpt-5-nano` returned 0 supplies on one run of the
 identical call and 3 on the next, which is what one sample is worth.
 """
 
+ASK_MODEL = "gpt-5-mini"
+"""The model the ask tab queries with, which is not the one that extracts.
+
+Writing SPARQL over the graph and reading a document into one are different
+jobs, and the models are not ranked the same way on them. One graph of 19
+nodes, one question, one prompt, five askers:
+
+    gpt-5-mini            1 round   no string scan, traversed supply   right
+    claude-sonnet-5-5     2 rounds  1 scan                             right
+    gpt-6.1-sol           2 rounds  1 scan                             right
+    claude-haiku-5-5      2 rounds  2 scans                            right
+    DeepSeek-V4.1-Flash   3 rounds  2 scans, 1 syntax error            wrong
+
+`gpt-5-mini` answered in a single query by following `schema:supply` and
+`schema:item`, where the rest found their way by matching strings.
+`DeepSeek-V4.1-Flash` is the fastest extractor there is here and the weakest
+asker of the five: it reported that the graph holds no recipes, and it holds
+two. So the two steps take different models.
+
+Not part of a condition. A question is an affordance of this interface and
+never a cell of a grid, so this is a constant here rather than a field on
+``Options``: nothing a run records depends on it.
+
+One question against one graph, like every other figure in this file, so it
+separates right from wrong and nothing finer.
+"""
+
 DEMO_SETS = (DEMO_CLASSES,)
 """The named sets zen mode offers a pasted document.
 
@@ -785,8 +812,13 @@ class Playground:
         task = self._task_for(self.typed())
         ran = self.outcome.cell if self.outcome is not None else None
         try:
-            cell = ran if ran is not None else build_cell(task, self.effective_options(task))
-            client = self.client_for(cell, task, self.client_choice.value)
+            # The client is built for :data:`ASK_MODEL` and the catalogue is
+            # taken from the run, which is why these are two cells. Asking and
+            # extracting are different jobs and the models are not ranked the
+            # same way on them; what the question is told it may name is still
+            # what the extraction was offered.
+            asking = build_cell(task, replace(self.effective_options(task), model=ASK_MODEL))
+            client = self.client_for(asking, task, self.client_choice.value)
             enforcement = build_enforcement(ran) if ran is not None else None
         except Exception as exc:
             return Asked(question=text, stop=CLIENT_FAILED, error=f"{type(exc).__name__}: {exc}")
