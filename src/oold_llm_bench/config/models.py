@@ -748,6 +748,56 @@ LADDER: tuple[ModelEntry, ...] = (
         accepts_temperature=False,
         notes="Rejects temperature outright: 'temperature is deprecated for this model'.",
     ),
+    # Deployments added 2026-10-19, declared so a graph figure can say which
+    # generation it was taken on. The version strings are the deployment
+    # dates and not a provider-reported version: nothing has asked these
+    # models what they call themselves yet, and inventing one would put a
+    # claim in the record that no call supports.
+    ModelEntry(
+        model="gpt-6-luna",
+        model_version="2026-10-14",
+        provider_profile="openai",
+        tier="frontier",
+        family="gpt-6",
+        accepts_temperature=False,
+        notes="400s on any temperature: 'does not support 0.0 with this model. Only the default (1)'.",
+    ),
+    ModelEntry(
+        model="gpt-6.1-sol",
+        model_version="2026-10-14",
+        provider_profile="openai",
+        tier="frontier",
+        family="gpt-6",
+        accepts_temperature=False,
+        notes="400s on any temperature, with the same message gpt-6-luna gives.",
+    ),
+    ModelEntry(
+        model="claude-haiku-5-5",
+        model_version="2026-10-14",
+        provider_profile="anthropic",
+        tier="mid",
+        family="claude",
+        transport="anthropic",
+        accepts_temperature=False,
+        notes="400s on temperature: '`temperature` is deprecated for this model.'",
+    ),
+    ModelEntry(
+        model="claude-sonnet-5-5",
+        model_version="2026-10-14",
+        provider_profile="anthropic",
+        tier="frontier",
+        family="claude",
+        transport="anthropic",
+        accepts_temperature=False,
+        notes="Temperature left unsent, as for claude-sonnet-5. Answers a bare prompt.",
+    ),
+    ModelEntry(
+        model="DeepSeek-V4.1-Flash",
+        model_version="2026-10-19",
+        provider_profile="openai",
+        tier="mid",
+        family="deepseek",
+    ),
 )
 """The size ladder, plus frontier anchors.
 
