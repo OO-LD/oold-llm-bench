@@ -1018,7 +1018,7 @@ graph, each supply carrying its ingredient and amount, and the Ask the graph tab
 answers which recipes use flour and how much, by querying the graph in SPARQL.</p>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>sync<span class="w"> </span>--extra<span class="w"> </span>playground
 uv<span class="w"> </span>run<span class="w"> </span>oold-bench<span class="w"> </span>fetch-corpus<span class="w"> </span>schemaorg<span class="w"> </span>--dest<span class="w"> </span>./schemas-sorg
-<span class="nv">OOLD_BENCH_SCHEMAS</span><span class="o">=</span>./schemas-sorg<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>oold_llm_bench.playground<span class="w"> </span>--zen
+<span class="nv">OOLD_BENCH_SCHEMAS</span><span class="o">=</span>./schemas-sorg/schemas<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>oold_llm_bench.playground<span class="w"> </span>--zen
 </code></pre></div>
 <p>The playground reads the schema.org module, not the quantities one fetched
 above. Credentials and the zen defaults are in the README's playground
