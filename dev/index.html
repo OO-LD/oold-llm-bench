@@ -738,6 +738,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./provider-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grammar limits by provider
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -982,8 +1009,12 @@ that distinction is load-bearing.</p>
 <p>One extraction at a time, in a browser, with the score, the per-step cost, the
 schema that was actually sent and the validation errors beside the graph.</p>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>sync<span class="w"> </span>--extra<span class="w"> </span>playground
-<span class="nv">OOLD_BENCH_SCHEMAS</span><span class="o">=</span>./schemas<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>oold_llm_bench.playground
+uv<span class="w"> </span>run<span class="w"> </span>oold-bench<span class="w"> </span>fetch-corpus<span class="w"> </span>schemaorg<span class="w"> </span>--dest<span class="w"> </span>./schemas-sorg
+<span class="nv">OOLD_BENCH_SCHEMAS</span><span class="o">=</span>./schemas-sorg<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>oold_llm_bench.playground<span class="w"> </span>--zen
 </code></pre></div>
+<p>The playground reads the schema.org module, not the quantities one fetched
+above. Credentials and the zen defaults are in the README's playground
+quickstart.</p>
 
 
 

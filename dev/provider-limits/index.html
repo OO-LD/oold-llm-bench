@@ -1,0 +1,2149 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Hypothesis-driven benchmark for schema-constrained LLM extraction">
+      
+      
+      
+        <link rel="canonical" href="https://OO-LD.github.io/oold-llm-bench/dev/provider-limits/">
+      
+      
+        <link rel="prev" href="../hf-endpoints/">
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.0.65">
+    
+    
+      
+        <title>Grammar limits by provider - oold-llm-bench</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.40d3fdbb.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-label="Navigation"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#grammar-limits-by-provider" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="oold-llm-bench" class="md-header__button md-logo" aria-label="oold-llm-bench" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer" aria-label="Navigation">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            oold-llm-bench
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Grammar limits by provider
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search" aria-label="Search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/OO-LD/oold-llm-bench" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    OO-LD/oold-llm-bench
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="oold-llm-bench" class="md-nav__button md-logo" aria-label="oold-llm-bench" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    oold-llm-bench
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OO-LD/oold-llm-bench" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    OO-LD/oold-llm-bench
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../findings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Findings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../method/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Method
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Pipelines
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Pipelines
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipelines/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipelines/single_shot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Single shot
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipelines/select_then_fill/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Select then fill
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipelines/segmented/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Segmented
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipelines/multi_step/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Multi step
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../arms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Two arms on one document
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../corpora/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Corpora
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Running
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../local-stack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Local stack
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hf-endpoints/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  HF endpoints
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grammar limits by provider
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Grammar limits by provider
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#summary-by-grammar-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Summary by grammar backend
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which-step-reaches-a-limit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Which step reaches a limit
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-was-re-checked" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What was re-checked
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#accepting-a-grammar-is-not-answering-under-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Accepting a grammar is not answering under it
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#backends-with-no-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Backends with no result
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-each-provider-accepts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What each provider accepts
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#anthropic" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Anthropic
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#openai" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        OpenAI
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#llama-33-70b-instruct" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        llama-3.3-70b-instruct
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mistral-small-2603" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        mistral-small-2603
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#qwen35-9b" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        qwen3.5-9b
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gpt-oss-120b" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        gpt-oss-120b
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#deepseek-v32" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        deepseek-v3.2
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#phi-4-no-grammar-support" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        phi-4, no grammar support
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#qwen35-4b-deployment-absent" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        qwen3.5-4b, deployment absent
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#regex-features-in-a-pattern" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Regex features in a pattern
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-pays-for-the-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Who pays for the schema
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#without-a-grammar" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Without a grammar
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-means-for-the-pipeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What this means for the pipeline
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#summary-by-grammar-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Summary by grammar backend
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which-step-reaches-a-limit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Which step reaches a limit
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-was-re-checked" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What was re-checked
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#accepting-a-grammar-is-not-answering-under-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Accepting a grammar is not answering under it
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#backends-with-no-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Backends with no result
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-each-provider-accepts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What each provider accepts
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#anthropic" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Anthropic
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#openai" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        OpenAI
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#llama-33-70b-instruct" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        llama-3.3-70b-instruct
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mistral-small-2603" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        mistral-small-2603
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#qwen35-9b" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        qwen3.5-9b
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gpt-oss-120b" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        gpt-oss-120b
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#deepseek-v32" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        deepseek-v3.2
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#phi-4-no-grammar-support" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        phi-4, no grammar support
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#qwen35-4b-deployment-absent" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        qwen3.5-4b, deployment absent
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#regex-features-in-a-pattern" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Regex features in a pattern
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-pays-for-the-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Who pays for the schema
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#without-a-grammar" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Without a grammar
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-means-for-the-pipeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What this means for the pipeline
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+  
+  
+
+
+<h1 id="grammar-limits-by-provider">Grammar limits by provider<a class="headerlink" href="#grammar-limits-by-provider" title="Permanent link">&para;</a></h1>
+<p>Measured 2026-10-13 against the live endpoints this benchmark uses. Every number
+below comes from a request that was actually sent. A limit is the largest value
+the provider accepted; the first value above it was refused at request time,
+before any token was generated. That refusal is a 400 everywhere except where
+the text says otherwise.</p>
+<p>Method: one probe per request, prompt <code>Answer.</code>, <code>max_tokens</code> 64, binary search
+with an exponential bracket, 0.3 s between calls. The schema was sent as a
+grammar through <code>with_structured_output(..., include_raw=True)</code>, with
+<code>method="json_schema"</code> on the Anthropic transport and <code>strict=True</code> on the
+OpenAI transport. On Anthropic the LangChain default <code>method="function_calling"</code>
+applies no grammar at all, so it was not used. Enforcement was verified per
+model with a one-value enum the answer could not satisfy otherwise: every model
+in the table returned the enum value, so the grammar was live.</p>
+<p>Nesting is counted in object levels, the way the OpenAI error message counts it:
+a root object holding a string is one level.</p>
+<p>The vLLM and open-weight hosts were measured in a second round on the same day,
+after the corpus duration pattern lost its lookahead and the 9B came back with a
+larger context. They are slower, so <code>max_tokens</code> was 16 there and a request that
+did not answer inside the timeout was recorded as a failure and not retried.</p>
+<p>These are the limits of the deployments this repository is configured against,
+not of the providers in the abstract. Five of the six models answer behind a
+hosted gateway, and one of the limits below belongs to that gateway rather than
+to any model.</p>
+<h2 id="summary-by-grammar-backend">Summary by grammar backend<a class="headerlink" href="#summary-by-grammar-backend" title="Permanent link">&para;</a></h2>
+<p>Three grammar engines were measured. Where a backend hosts more than one model
+the tighter number is given, because that is the one a condition has to fit.</p>
+<table>
+<thead>
+<tr>
+<th>limit</th>
+<th>Anthropic</th>
+<th>OpenAI</th>
+<th>vLLM (qwen3.5-9b)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>required properties in one object</td>
+<td>72</td>
+<td>5,000</td>
+<td>16,665</td>
+</tr>
+<tr>
+<td>optional properties in one object</td>
+<td>16</td>
+<td>5,000</td>
+<td>16,665</td>
+</tr>
+<tr>
+<td>values in one string enum</td>
+<td>no grammar limit</td>
+<td>1,000</td>
+<td>49,993</td>
+</tr>
+<tr>
+<td>enum values summed over 10 properties</td>
+<td>no grammar limit</td>
+<td>1,000</td>
+<td>49,950</td>
+</tr>
+<tr>
+<td>object nesting levels</td>
+<td>30 (gateway)</td>
+<td>10</td>
+<td>61</td>
+</tr>
+<tr>
+<td><code>anyOf</code> arms in one position</td>
+<td>47</td>
+<td>4,999</td>
+<td>1,999, see below</td>
+</tr>
+<tr>
+<td><code>$defs</code>, each referenced once</td>
+<td>28</td>
+<td>5,000</td>
+<td>7,142</td>
+</tr>
+<tr>
+<td>lookahead, lookbehind, backreference in a <code>pattern</code></td>
+<td>not measured</td>
+<td>not measured</td>
+<td>refused, with a reason</td>
+</tr>
+</tbody>
+</table>
+<p>Read across the row rather than down the column: the three engines are tight in
+different places. Anthropic is tight on structure and has no enum ceiling worth
+reaching, OpenAI is the mirror of that, and vLLM is more permissive than either
+except on <code>anyOf</code>, where it refuses at exactly 2,000 arms.</p>
+<p>Two numbers carry most of the consequence for this benchmark. Anthropic's 16
+optional properties is the lowest ceiling measured anywhere and is more than
+four times tighter than its own required-property ceiling, so a schema pays for
+leaving a slot optional. OpenAI's 1,000 enum values is summed across the whole
+schema rather than per enum, so ten properties of a hundred values each reach
+it too.</p>
+<h2 id="which-step-reaches-a-limit">Which step reaches a limit<a class="headerlink" href="#which-step-reaches-a-limit" title="Permanent link">&para;</a></h2>
+<p>What each step of the pipeline sends for one recipe page, measured from the
+requests themselves rather than estimated.</p>
+<table>
+<thead>
+<tr>
+<th>step</th>
+<th>widest object</th>
+<th>enum values</th>
+<th><code>anyOf</code> arms</th>
+<th><code>$defs</code></th>
+<th>bytes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>identify</td>
+<td>2</td>
+<td>61</td>
+<td>0</td>
+<td>0</td>
+<td>1,643</td>
+</tr>
+<tr>
+<td>fillable, one call per class</td>
+<td>20</td>
+<td>133</td>
+<td>0</td>
+<td>1</td>
+<td>2,796</td>
+</tr>
+<tr>
+<td>extract</td>
+<td>27</td>
+<td>135</td>
+<td>3</td>
+<td>23</td>
+<td>26,291</td>
+</tr>
+<tr>
+<td>single shot</td>
+<td>142</td>
+<td>1,288</td>
+<td>61</td>
+<td>0</td>
+<td>919,734</td>
+</tr>
+</tbody>
+</table>
+<p>Identify reaches nothing on any backend and never has.</p>
+<p>Fillable reaches nothing now. It used to send 1,049 enum values in one
+request, over OpenAI's cap of 1,000, which is the <code>Expected at most 1000 enum
+values</code> that made the strict arm unrunnable there; sharing one enumeration per
+class rather than writing one per entity removed it. It also used to be
+refused by Anthropic as too complex, which the one-call-per-class split
+removed.</p>
+<p>Extract is the only step of the chain still near a limit: 23 definitions
+against Anthropic's 28, and a 26 KB grammar, which is what the vLLM host does
+not answer under. It is also the step that needs the split and retry, since 19
+keys was refused where 18 compiled.</p>
+<p>Single shot is outside every hosted backend at once, which is why it does not
+run: 142 properties in one object against Anthropic's 73 required and 24
+optional against its 16, 1,288 enum values against OpenAI's 1,000, 61 <code>anyOf</code>
+arms against Anthropic's 47, and 919,734 bytes that two of the three hosts
+bill to the context window. It is not one limit to raise, it is four.</p>
+<h2 id="what-was-re-checked">What was re-checked<a class="headerlink" href="#what-was-re-checked" title="Permanent link">&para;</a></h2>
+<p>Two vLLM numbers were measured a second time, independently of the run that
+produced the table.</p>
+<p>The property ceiling reproduces exactly. 16,665 required boolean properties, a
+661,138 byte schema, answered in 5.3 seconds; 16,666 was refused in 0.4 seconds
+with <code>Grammar error: schema too large</code>. Same boundary, same text.</p>
+<p>The <code>anyOf</code> figure does not. 1,999 arms is recorded as accepted and on the
+re-check it returned nothing in 600 seconds, at a schema of 74,968 bytes. The
+reading that fits both runs is that the grammar compiled and the request never
+answered, which is the distinction the next section is about. Treat 1,999 as a
+compile ceiling and not as a number any condition can use.</p>
+<h2 id="accepting-a-grammar-is-not-answering-under-it">Accepting a grammar is not answering under it<a class="headerlink" href="#accepting-a-grammar-is-not-answering-under-it" title="Permanent link">&para;</a></h2>
+<p>The numbers above say what each backend compiles. On vLLM that is a long way
+from what it answers in a usable time, and the gap is the practical limit.</p>
+<p>Timed per call through the multi-step pipeline on qwen3.5-9b, one recipe page:</p>
+<table>
+<thead>
+<tr>
+<th>call</th>
+<th>grammar</th>
+<th>prompt</th>
+<th>time</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>identify</td>
+<td>1,643 B</td>
+<td>95,524 chars</td>
+<td>29.3 s</td>
+</tr>
+<tr>
+<td>fillable</td>
+<td>2,128 B</td>
+<td>36,318 chars</td>
+<td>1.6 s</td>
+</tr>
+<tr>
+<td>fillable</td>
+<td>2,240 B</td>
+<td>69,791 chars</td>
+<td>14.0 s</td>
+</tr>
+<tr>
+<td>fillable</td>
+<td>2,802 B</td>
+<td>53,734 chars</td>
+<td>47.2 s</td>
+</tr>
+<tr>
+<td>extract</td>
+<td>29,641 B</td>
+<td>76,041 chars</td>
+<td>no answer in 600 s</td>
+</tr>
+</tbody>
+</table>
+<p>Prompt size is not the cost: the same host ingests 30,020 tokens in 5.1 s, at
+5,899 input tokens per second, which is the same order as gpt-oss-120b. Every
+grammar under 3 KB answers. The one at 29.6 KB does not come back, against a
+measured structural ceiling of 16,665 properties, so a schema this host accepts
+by the table is one it cannot be used with.</p>
+<p>Two shapes of the same effect were seen elsewhere. gpt-oss-120b took 182 s to
+fill one unconstrained string where a closed enum took 1.2 s, and qwen3.5-9b
+returns <code>finish_reason: length</code> with <code>content: null</code> when a grammar leaves the
+model room, spending the whole completion budget on a value a one-string enum
+pins exactly.</p>
+<p>So a condition that runs on a hosted provider can be unrunnable on a local one
+at a schema size well inside what that host reports as acceptable, and the
+failure arrives as a timeout rather than as a refusal, which no split-and-retry
+triggers on.</p>
+<h2 id="backends-with-no-result">Backends with no result<a class="headerlink" href="#backends-with-no-result" title="Permanent link">&para;</a></h2>
+<p>Neither of these produced a measurement, and neither is a finding about a
+model.</p>
+<p><code>phi-4</code> refuses a schema outright: <code>Response format was json_schema but must be
+either 'text' or 'json_object'</code>, on the first request. It can be asked for JSON
+and never for a shape, so it cannot take part in an enforced condition at all.
+Nothing was searched.</p>
+<p><code>qwen3.5-4b</code> and <code>qwen3.8-27b</code> were not reachable: <code>VLLM_4B_ENDPOINT</code> and
+<code>VLLM_27B_ENDPOINT</code> are absent from this checkout, while <code>VLLM_API_KEY</code> and
+<code>VLLM_9B_ENDPOINT</code> are present. That is a missing deployment, not a limit.</p>
+<h2 id="what-each-provider-accepts">What each provider accepts<a class="headerlink" href="#what-each-provider-accepts" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>limit</th>
+<th>claude-haiku-4-5</th>
+<th>claude-sonnet-5</th>
+<th>gpt-5-mini</th>
+<th>gpt-5-nano</th>
+<th>llama-3.3-70b-instruct</th>
+<th>mistral-small-2603</th>
+<th>qwen3.5-9b</th>
+<th>gpt-oss-120b</th>
+<th>deepseek-v3.2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>required properties in one object</td>
+<td><strong>73</strong></td>
+<td><strong>72</strong></td>
+<td><strong>5,000</strong></td>
+<td><strong>5,000</strong></td>
+<td>14,000+</td>
+<td>12,922 (c)</td>
+<td><strong>16,665</strong></td>
+<td><strong>32,768</strong> (s)</td>
+<td>72,704+ (t)</td>
+</tr>
+<tr>
+<td>optional properties in one object</td>
+<td><strong>16</strong></td>
+<td><strong>16</strong></td>
+<td><strong>5,000</strong></td>
+<td><strong>5,000</strong></td>
+<td>8,192+</td>
+<td>8,192+</td>
+<td><strong>16,665</strong></td>
+<td><strong>32,768</strong> (s)</td>
+<td>65,536+</td>
+</tr>
+<tr>
+<td>values in one string enum</td>
+<td>28,688 (c)</td>
+<td>65,536+</td>
+<td><strong>1,000</strong></td>
+<td><strong>1,000</strong></td>
+<td>40,000+</td>
+<td>34,147 (c)</td>
+<td><strong>49,993</strong></td>
+<td>131,072+ (t)</td>
+<td>131,072+</td>
+</tr>
+<tr>
+<td>enum values over 10 properties</td>
+<td>16,380+</td>
+<td>16,380+</td>
+<td><strong>1,000</strong></td>
+<td><strong>1,000</strong></td>
+<td>20,000+</td>
+<td>10,240+</td>
+<td><strong>49,950</strong></td>
+<td>131,070+</td>
+<td>131,070+</td>
+</tr>
+<tr>
+<td>object nesting levels</td>
+<td>30 (g)</td>
+<td>30 (g)</td>
+<td><strong>10</strong></td>
+<td><strong>10</strong></td>
+<td>30 (g)</td>
+<td><strong>119</strong> (e)</td>
+<td><strong>61</strong></td>
+<td>30 (g)</td>
+<td>30 (g)</td>
+</tr>
+<tr>
+<td><code>anyOf</code> arms in one position</td>
+<td><strong>48</strong></td>
+<td><strong>47</strong></td>
+<td><strong>4,999</strong></td>
+<td>not run</td>
+<td>4,783 (c)</td>
+<td>4,096+</td>
+<td><strong>1,999</strong> (e)</td>
+<td><strong>32,766</strong> (s)</td>
+<td>24,574+ (t)</td>
+</tr>
+<tr>
+<td><code>$defs</code>, each referenced once</td>
+<td><strong>29</strong></td>
+<td><strong>28</strong></td>
+<td><strong>5,000</strong></td>
+<td>not run</td>
+<td>3,499 (c)</td>
+<td>3,072+</td>
+<td><strong>7,142</strong></td>
+<td><strong>10,001</strong> (s)</td>
+<td>29,696+ (t)</td>
+</tr>
+<tr>
+<td>schema bytes, padded descriptions</td>
+<td>200,025 (c)</td>
+<td>999,929 (c)</td>
+<td>458,537 (i)</td>
+<td>544,161 (c)</td>
+<td>524,097 (c)</td>
+<td>260,089 (c)</td>
+<td>67,108,857+</td>
+<td>4,194,297+</td>
+<td>4,194,297+</td>
+</tr>
+</tbody>
+</table>
+<p>Bold is a limit of the grammar compiler. The other marks say the request died of
+something else: <strong>(c)</strong> context window, <strong>(g)</strong> gateway JSON parser,
+<strong>(i)</strong> an unexplained internal error, <strong>(t)</strong> no answer before the client gave
+up. <strong>(e)</strong> is a compiler limit that arrives as a 500 rather than a 400, and
+<strong>(s)</strong> one that arrives as an HTTP 200 carrying no completion at all. A
+trailing <strong>+</strong> means no failure was found and the number is where the search
+stopped, not a ceiling.</p>
+<p>Two models in the catalogue produced no row. <code>phi-4</code> refuses a schema outright,
+and <code>qwen3.5-4b</code> has no endpoint configured. Both are covered below.</p>
+<p>Two shapes that separate a count limit from a size limit:</p>
+<table>
+<thead>
+<tr>
+<th>probe</th>
+<th>claude-haiku-4-5</th>
+<th>claude-sonnet-5</th>
+<th>gpt-5-mini</th>
+<th>llama-3.3-70b-instruct</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>required properties, names <code>p0..pN</code></td>
+<td>73 at 2,628 bytes</td>
+<td>72 at 2,593 bytes</td>
+<td>5,000 at 192,873 bytes</td>
+<td>14,000+</td>
+</tr>
+<tr>
+<td>required properties, 31-char names</td>
+<td>73 at 6,736 bytes</td>
+<td>72 at 6,645 bytes</td>
+<td>3,870 at 352,263 bytes</td>
+<td>6,022 (c)</td>
+</tr>
+</tbody>
+</table>
+<p>Anthropic counts properties and nothing else. The same 73 holds for
+<code>{"type": "boolean"}</code>, <code>{"type": "string"}</code>, <code>{"type": "integer"}</code> and for a
+string property carrying a description, across a 2.6x spread in bytes. OpenAI
+counts both, under two separate budgets that bite at different times.</p>
+<h2 id="anthropic">Anthropic<a class="headerlink" href="#anthropic" title="Permanent link">&para;</a></h2>
+<p>Both Claude models were reached on the Anthropic transport. They behave
+identically in kind and differ by one property in degree.</p>
+<p>Property count, <code>anyOf</code> arms and <code>$defs</code> all end in the same error:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error',
+'message': 'The compiled grammar is too large, which would cause performance
+issues. Simplify your tool schemas or reduce the number of strict tools.'}}
+</code></pre></div>
+<p>Optional properties end in a different one, and far sooner:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error',
+'message': 'Schema is too complex.'}}
+</code></pre></div>
+<p>The optional ceiling is on optional properties alone. 50 required plus 16
+optional is accepted, 16 required plus 16 optional is accepted, 72 required plus
+1 optional is accepted, and 0 required plus 17 optional is rejected. The
+required count does not move it. 16 optional keys is 65,536 subsets and 17 is
+131,072, which would be the number of present-key combinations a compiler has to
+enumerate. That is a guess at the mechanism; the measurement is the ceiling.</p>
+<p>Depth is not an Anthropic limit. The request at 31 levels never reaches the
+grammar compiler:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'error': {'code': 'invalid_request', 'message': 'Invalid
+request. Error =&gt; Request body could not be parsed as JSON.', 'details':
+'Invalid request. Error =&gt; Request body could not be parsed as JSON.'}}
+</code></pre></div>
+<p>That error does not have the shape of the two above, and it arrives at the same
+depth, and with the same cause, as on the OpenAI-transport deployment on the
+same resource, which names the mechanism: a JSON reader with a maximum depth of
+64. Two JSON levels per schema level puts the wall at 31. Anthropic's own depth
+limit, whatever it is, is hidden behind this one.</p>
+<p>Enums are not a grammar limit either. Haiku took 28,688 values in a single
+string enum and stopped on the context window:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error',
+'message': 'prompt is too long: 200001 tokens &gt; 200000 maximum'}}
+</code></pre></div>
+<p>Sonnet took 65,536 values without complaint, which was the search ceiling, and
+on size stopped at its own window:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error',
+'message': 'prompt is too long: 1000499 tokens &gt; 1000000 maximum'}}
+</code></pre></div>
+<p>Two operational notes. Rejections are slow: the 400 for 20 optional properties
+took 29 s, so the compiler does the work before it refuses. And some schemas
+above the boundary hang instead of failing. 24 optional properties returned
+nothing within 45 s, and nothing within 180 s on an earlier attempt, where 17
+produced a clean 400.</p>
+<h2 id="openai">OpenAI<a class="headerlink" href="#openai" title="Permanent link">&para;</a></h2>
+<p><code>gpt-5-mini</code> and <code>gpt-5-nano</code> returned the same number on every probe both ran,
+so the limits belong to the platform, not the model. Each error names its budget.</p>
+<div class="highlight"><pre><span></span><code>Invalid schema for response_format 'T': 5001 parameters exceeds limit of 5000.
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Invalid schema for response_format 'T': Expected at most 1000 enum values in
+total within a single schema when using structured outputs, but received 1001.
+Consider reducing the number of enums, or use 'strict: false' to opt out of
+structured outputs.
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Invalid schema for response_format 'T': 11 levels of nesting exceeds limit of 10.
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Invalid schema for response_format 'T': Maximum schema size exceeded. Expected
+the total schema size (including property names, definition names, enum values,
+and const values) to be less than 120000 characters, but your schema has more
+than 120001 characters. Consider reducing the length or count of string
+literals in your schema, or use strict: false to opt out of structured outputs.
+</code></pre></div>
+<p>Both budgets are per schema, not per position.</p>
+<ul>
+<li>Enums sum. Ten properties of 100 values each pass; ten of 101 fail, and the
+  error reports 1,010, the total.</li>
+<li>Properties sum across structure. 4,999 <code>anyOf</code> arms of one property each,
+  plus the property holding the union, is 5,000 and passes; 5,000 arms fails
+  with the parameter error. 5,000 <code>$defs</code> referenced once each passes, 5,001
+  fails the same way.</li>
+<li>The 120,000 characters count string literals only. Property names of 31
+  characters hit it at 3,870 properties, long before the 5,000 cap. Descriptions
+  are not counted: a schema padded to 458,537 bytes of description text passed.</li>
+</ul>
+<p>Above that, the two deployments fail differently. <code>gpt-5-nano</code> runs out of
+context:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'error': {'message': 'Input tokens exceed the configured
+limit of 272000 tokens. Your messages resulted in 272002 tokens. Please reduce
+the length of the messages.', 'type': 'invalid_request_error', 'param':
+'messages', 'code': 'context_length_exceeded'}}
+</code></pre></div>
+<p><code>gpt-5-mini</code> gives up earlier and says nothing useful:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'error': {'message': '{"error": {"message": "The model was
+unable to complete inference due to an internal error."}}', 'type':
+'invalid_request_error', 'param': 'prompt', 'code': 'invalid_prompt'}}
+</code></pre></div>
+<p>Note the <code>param</code> on the nano error: the schema is charged to <code>messages</code>. On this
+route that is literal. A 75,873-byte schema takes <code>prompt_tokens</code> on
+<code>gpt-5-mini</code> from 46 to 17,030, so a grammar is billed as input even though it
+is sent in <code>response_format</code>. That is not true of every host; see the token
+accounting section.</p>
+<h2 id="llama-33-70b-instruct">llama-3.3-70b-instruct<a class="headerlink" href="#llama-33-70b-instruct" title="Permanent link">&para;</a></h2>
+<p>No grammar limit was found on any count probe. 14,000 required properties,
+40,000 enum values in one property and 20,000 spread over ten were all accepted.
+Every failure was the context window or the gateway.</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'error': {'code': 'unsupported_request_value', 'message':
+'Model does not support request parameter value supplied: Request context length
+(131,073 tokens) exceeds the maximum sequence length for this model (131,072
+tokens). Estimated prompt tokens: 131,073, max_tokens: 0. Please reduce the
+prompt length or max_tokens value.'}}
+</code></pre></div>
+<p>Depth stops at the same place as on the Claude deployments, and here the
+gateway names the mechanism:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'error': {'type': 'invalid_request_error', 'message':
+"Failed to parse request body as json with error: The reader's MaxDepth of 64
+has been exceeded. Path
+'response_format.json_schema.schema.properties.a.properties.a.properties.a...
+</code></pre></div>
+<h2 id="mistral-small-2603">mistral-small-2603<a class="headerlink" href="#mistral-small-2603" title="Permanent link">&para;</a></h2>
+<p>Reached on its own API host rather than the shared gateway, which shows in the
+results: no depth wall at 31, and no count limit of any kind. 12,922 required
+properties and 34,147 enum values were accepted, and both counts stopped on
+context:</p>
+<div class="highlight"><pre><span></span><code>Error response 400: {"object":"error","message":"Prompt 262148 &gt; 262144 maximum
+context length","type":"invalid_request_prompt_too_long","param":null,
+"code":"3059","raw_status_code":400}
+</code></pre></div>
+<p>Depth is the one real limit, and it does not come back as a 400. 119 object
+levels pass, 120 fails, repeatably after six retries with backoff:</p>
+<div class="highlight"><pre><span></span><code>Error response 500: {"object":"error","message":"Service unavailable.",
+"type":"internal_server_error","param":null,"code":"1000","raw_status_code":500}
+</code></pre></div>
+<p>This host also rate-limits hard and returns 503 under load, both of which look
+like a limit if they are not retried:</p>
+<div class="highlight"><pre><span></span><code>Error response 429: {"object":"error","message":"Rate limit exceeded",
+"type":"rate_limited","param":null,"code":"1300","raw_status_code":429}
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Error response 503: {"object":"error","message":"Service unavailable.",
+"type":"internal_server_error","param":null,"code":"3800","raw_status_code":503}
+</code></pre></div>
+<p>A first pass without backoff put the depth limit at 65 levels on the strength of
+a single 500. With backoff the same request passed, and the boundary moved to
+120. Any number measured on this host needs the retry to be real.</p>
+<h2 id="qwen35-9b">qwen3.5-9b<a class="headerlink" href="#qwen35-9b" title="Permanent link">&para;</a></h2>
+<p>The only model here that answers on a vLLM host rather than through the shared
+gateway, and the only one whose backend says what it is doing. Every count ends
+in the same refusal:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'error': {'message': 'Grammar error: schema too large',
+'type': 'BadRequestError', 'param': None, 'code': 400}}
+</code></pre></div>
+<p>One budget covers the schema, and required and optional properties draw on it
+identically: 16,665 either way, at 661,138 bytes required against 505,600
+optional. Where Anthropic charges an optional key more than four times what a
+required one costs, vLLM charges the same.</p>
+<p>The enum budget is summed, as on OpenAI and unlike Anthropic. 49,993 values in
+one property, 49,950 over ten, which is the same budget reached two ways.</p>
+<p>Depth has its own message and its own mechanism:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'error': {'message': 'Grammar error: recursion limit
+exceeded at line 1 column 2220', 'type': 'BadRequestError', 'param': None,
+'code': 400}}
+</code></pre></div>
+<p>61 object levels pass and 62 do not. This is the only host where the depth
+number belongs to the grammar engine rather than to a JSON parser in front of
+it, because it is the only one not behind that parser.</p>
+<p><code>anyOf</code> breaks differently again, at a suspiciously round number. 1,999 arms
+pass; 2,000, repeated twice, and 2,048 return the same thing in under 2 s:</p>
+<div class="highlight"><pre><span></span><code>Error code: 500 - {'error': {'message': 'Internal server error', 'type':
+'InternalServerError', 'param': None, 'code': 500}}
+</code></pre></div>
+<p>Descriptions are free. A schema padded to 67,108,857 bytes was accepted, three
+orders of magnitude past anything the counts allow, because padding adds no
+grammar.</p>
+<p>One operational caveat that does not change the limits but changes what an
+acceptance means. On this deployment a request whose grammar leaves the model
+room comes back with <code>finish_reason: length</code> and <code>content: null</code>, having spent
+the whole completion budget without emitting anything: 1,200 tokens for a value
+the pattern <code>^abc$</code> pins to one string. A closed enum answers at once. So an
+acceptance here is evidence the grammar compiled, not that an answer came back.</p>
+<h2 id="gpt-oss-120b">gpt-oss-120b<a class="headerlink" href="#gpt-oss-120b" title="Permanent link">&para;</a></h2>
+<p>Reached on the shared gateway, so it inherits the JSON parser wall at 30 levels
+and the error llama gives. Everything else fails in a way no error describes:
+HTTP 200, an empty <code>choices</code> array, and a <code>usage</code> block reporting one prompt
+token and one completion token.</p>
+<div class="highlight"><pre><span></span><code>{"id": "...", "model": "gpt-oss-120b", "choices": [], "usage":
+{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}, "created":
+..., "object": "chat.completion"}
+</code></pre></div>
+<p>That is what 32,769 properties returns, and 40,000, where 32,768 answers
+normally in 9 s. The same empty body comes back for 32,767 <code>anyOf</code> arms and for
+10,002 <code>$defs</code>. A client that reads <code>choices[0]</code> raises <code>IndexError</code> and a
+runner that catches exceptions records a transport fault, so this failure mode
+is easy to misfile as flakiness.</p>
+<p>32,768 is 2^15 exactly, and <code>anyOf</code> arms draw on the same budget: 32,766 arms
+plus the property holding the union lands on the same ceiling. <code>$defs</code> has a
+separate and lower one at 10,001.</p>
+<p>Enums are not constrained anywhere near OpenAI's 1,000. 131,072 values in one
+property and 131,070 over ten were both accepted. The next step up stopped
+answering inside twelve minutes rather than refusing.</p>
+<h2 id="deepseek-v32">deepseek-v3.2<a class="headerlink" href="#deepseek-v32" title="Permanent link">&para;</a></h2>
+<p>No grammar limit was found at all. 72,704 required properties, 65,536 optional,
+131,072 enum values in one property and 131,070 across ten, 24,574 <code>anyOf</code> arms,
+29,696 <code>$defs</code> and a 4 MB padded schema were all accepted. The only wall is the
+gateway's at 30 levels, and the only other thing that stops a search is latency:
+a 2.9 MB schema answers in 46 s, a 4 MB one took 498 s, and above that the
+client gives up before the server does. The numbers in the table for this model
+are where waiting stopped being worth it, not where the provider said no.</p>
+<h2 id="phi-4-no-grammar-support">phi-4, no grammar support<a class="headerlink" href="#phi-4-no-grammar-support" title="Permanent link">&para;</a></h2>
+<p>No grammar at any size. The deployment refuses <code>json_schema</code> as a response
+format outright, on the first request, whatever the schema:</p>
+<div class="highlight"><pre><span></span><code>Error code: 422 - {'error': {'code': 'Invalid input', 'status': 422, 'message':
+'invalid input error', 'details': [{'type': 'value_error', 'loc': ['body',
+'response_format', 'type'], 'msg': "Value error, Response format was
+json_schema but must be either 'text' or 'json_object'.", 'input':
+'json_schema'}]}}
+</code></pre></div>
+<p><code>json_object</code> works and returns parseable JSON, so the model can be asked for
+JSON, just not for a particular shape of it. Nothing was binary-searched here
+because there is no grammar to search. Note that an enforced condition on this
+model is not a weakly enforced condition, it is an unenforced one, and the
+422 arrives before any token is generated.</p>
+<h2 id="qwen35-4b-deployment-absent">qwen3.5-4b, deployment absent<a class="headerlink" href="#qwen35-4b-deployment-absent" title="Permanent link">&para;</a></h2>
+<p>Not reached. The <code>vllm_4b</code> transport needs <code>VLLM_4B_ENDPOINT</code>, which is not set
+in this checkout, and the client refuses to build without it:</p>
+<div class="highlight"><pre><span></span><code>RuntimeError: the vllm_4b transport needs VLLM_4B_ENDPOINT and VLLM_API_KEY in
+the environment
+</code></pre></div>
+<p><code>VLLM_API_KEY</code> and <code>VLLM_9B_ENDPOINT</code> are both present, so this is one missing
+variable and not a dead host. <code>VLLM_27B_ENDPOINT</code> is missing too.</p>
+<h2 id="regex-features-in-a-pattern">Regex features in a pattern<a class="headerlink" href="#regex-features-in-a-pattern" title="Permanent link">&para;</a></h2>
+<p>A <code>pattern</code> on a string property is the cheapest way to pin notation, and the
+three backends measured disagree about what a pattern may contain. Each feature
+was sent alone, in a schema with one string property.</p>
+<table>
+<thead>
+<tr>
+<th>feature</th>
+<th>pattern</th>
+<th>qwen3.5-9b</th>
+<th>gpt-oss-120b</th>
+<th>deepseek-v3.2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>anchor</td>
+<td><code>^abc$</code></td>
+<td>compiles</td>
+<td>compiles</td>
+<td>compiles</td>
+</tr>
+<tr>
+<td>character class</td>
+<td><code>^[A-Za-z]+$</code></td>
+<td>compiles</td>
+<td>compiles</td>
+<td>compiles</td>
+</tr>
+<tr>
+<td>bounded repeat</td>
+<td><code>^a{2,4}$</code></td>
+<td>compiles</td>
+<td>compiles</td>
+<td>compiles</td>
+</tr>
+<tr>
+<td>nested group, alternation</td>
+<td><code>^(a(b\|c)d)+$</code></td>
+<td>compiles</td>
+<td>compiles</td>
+<td>compiles</td>
+</tr>
+<tr>
+<td>non-greedy</td>
+<td><code>^a.*?b$</code></td>
+<td>compiles</td>
+<td>compiles</td>
+<td>compiles</td>
+</tr>
+<tr>
+<td>lookahead</td>
+<td><code>^P(?!$)[A-Z]*$</code></td>
+<td>refused, 400</td>
+<td>refused, empty 200</td>
+<td>compiles, not enforced</td>
+</tr>
+<tr>
+<td>lookbehind</td>
+<td><code>^a(?&lt;=a)b$</code></td>
+<td>refused, 400</td>
+<td>refused, empty 200</td>
+<td>refused, empty 200</td>
+</tr>
+<tr>
+<td>backreference</td>
+<td><code>^(a)\1$</code></td>
+<td>refused, 400</td>
+<td>refused, empty 200</td>
+<td>refused, empty 200</td>
+</tr>
+</tbody>
+</table>
+<p>vLLM is the only one that explains itself, and it names the feature and points
+at the offending characters:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'error': {'message': 'Grammar error: regex parse error:
+    ^P(?!$)[A-Z]*$
+      ^^^
+error: look-around, including look-ahead and look-behind, is not supported',
+'type': 'BadRequestError', 'param': None, 'code': 400}}
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'error': {'message': 'Grammar error: regex parse error:
+    ^(a)\1$
+        ^^
+error: backreferences are not supported', 'type': 'BadRequestError', 'param':
+None, 'code': 400}}
+</code></pre></div>
+<p>The duration pattern the corpus used to carry fails there exactly as recorded:</p>
+<div class="highlight"><pre><span></span><code>Error code: 400 - {'error': {'message': 'Grammar error: regex parse error:
+    ^P(?!$)([0-9]+Y)?([0-9]+M)?([0-9]+W)?([0-9]+D)?(T(?!$)([0-9]+H)?([0-9]+M)?([0-9]+S)?)?$
+      ^^^
+error: look-around, including look-ahead and look-behind, is not supported'}}
+</code></pre></div>
+<p>The pattern in the corpus now compiles on all three.</p>
+<p>The worst case is not the refusal. <code>deepseek-v3.2</code> accepts a lookahead and
+ignores it. Asked for a value under <code>^P(?!$)[A-Z]*$</code>, it answered <code>P</code> on two of
+three tries, and under the old duration pattern it answered <code>P</code> on three of
+three. <code>P</code> is the one string that <code>(?!$)</code> exists to refuse. A backend that drops
+the lookaround silently admits exactly the value the pattern was written to
+block, and nothing in the response says so. Everything the other two backends
+accept, they enforce: on <code>gpt-oss-120b</code> the anchor, class, repeat and nested
+group all produced matching values.</p>
+<h2 id="who-pays-for-the-schema">Who pays for the schema<a class="headerlink" href="#who-pays-for-the-schema" title="Permanent link">&para;</a></h2>
+<p>Whether a grammar costs input tokens is a property of the host, not of the
+format. The same 75,873-byte schema with 2,000 properties, against a seven-token
+prompt:</p>
+<table>
+<thead>
+<tr>
+<th>model</th>
+<th>prompt tokens, tiny schema</th>
+<th>prompt tokens, 2,000 properties</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>gpt-5-mini</td>
+<td>46</td>
+<td>17,030</td>
+</tr>
+<tr>
+<td>claude-haiku-4-5</td>
+<td>184</td>
+<td>1,576 at 60 properties</td>
+</tr>
+<tr>
+<td>mistral-small-2603</td>
+<td>90</td>
+<td>1,002 at 60 properties</td>
+</tr>
+<tr>
+<td>llama-3.3-70b-instruct</td>
+<td>37</td>
+<td>37</td>
+</tr>
+<tr>
+<td>gpt-oss-120b</td>
+<td>69</td>
+<td>69</td>
+</tr>
+<tr>
+<td>qwen3.5-9b</td>
+<td>12</td>
+<td>12</td>
+</tr>
+</tbody>
+</table>
+<p>This corrects something the hosted-provider sections above imply. On llama the
+schema is not billed, yet an oversized one is still refused for
+<code>Request context length (131,073 tokens)</code>. The word in that message is
+<code>Estimated</code>: the gateway sizes the request to decide whether to admit it and
+does not charge what it counted. The practical consequence is the same, a large
+grammar can make a request inadmissible, but it is an admission check and not a
+bill. Three of the six hosts checked bill the schema and three do not.</p>
+<h2 id="without-a-grammar">Without a grammar<a class="headerlink" href="#without-a-grammar" title="Permanent link">&para;</a></h2>
+<p>Every value that a provider rejected as a grammar was accepted when the same
+schema was pasted into the prompt and no <code>response_format</code> was sent.</p>
+<table>
+<thead>
+<tr>
+<th>model</th>
+<th>required properties</th>
+<th>optional properties</th>
+<th>enum values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>claude-haiku-4-5</td>
+<td>74, accepted</td>
+<td>20, accepted</td>
+<td>1,200, accepted</td>
+</tr>
+<tr>
+<td>claude-sonnet-5</td>
+<td>73, accepted</td>
+<td>20, accepted</td>
+<td>1,200, accepted</td>
+</tr>
+<tr>
+<td>gpt-5-mini</td>
+<td>5,001, accepted</td>
+<td>5,001, accepted</td>
+<td>1,001, accepted</td>
+</tr>
+<tr>
+<td>gpt-5-nano</td>
+<td>5,001, accepted</td>
+<td>5,001, accepted</td>
+<td>1,001, accepted</td>
+</tr>
+<tr>
+<td>llama-3.3-70b-instruct</td>
+<td>5,001, accepted</td>
+<td>5,001, accepted</td>
+<td>1,001, accepted</td>
+</tr>
+<tr>
+<td>mistral-small-2603</td>
+<td>5,001, accepted</td>
+<td>5,001, accepted</td>
+<td>1,001, accepted</td>
+</tr>
+</tbody>
+</table>
+<p>The limits are compile-time. Nothing about the task gets harder at 74
+properties; only the decoder refuses to be built. The ceiling moves from a hard
+400 to a context budget the moment the grammar is dropped.</p>
+<h2 id="what-this-means-for-the-pipeline">What this means for the pipeline<a class="headerlink" href="#what-this-means-for-the-pipeline" title="Permanent link">&para;</a></h2>
+<p><strong>Anthropic cannot take a flat catalogue.</strong> 73 properties and 16 optional ones
+is below any realistic class with optional fields, and far below a union over
+classes: 48 <code>anyOf</code> arms and 29 <code>$defs</code> are the real ceilings for a catalogue
+expressed as a choice. A schema that any other provider compiles without
+noticing is a 400 here.</p>
+<p><strong>Required beats optional by more than four to one on Anthropic.</strong> Where a field
+can be made required and nullable rather than optional, the same object fits in
+one request instead of none.</p>
+<p><strong>OpenAI's 1,000 enum values is the binding constraint for a unit vocabulary,
+and it is global.</strong> Splitting one enum over ten properties buys nothing. A
+catalogue above 1,000 terms has to be selected down before the grammar is built,
+which is what the select-then-fill pipeline already does, or expressed as
+<code>anyOf</code> over <code>$defs</code>, which draws on the 5,000 parameter budget instead and so
+is five times larger.</p>
+<p><strong>Ten levels of nesting on OpenAI is the one limit the gateway cannot mask.</strong>
+The others on that resource stop at 31 levels for transport reasons, so a schema
+that nests deeply is untestable on this account regardless of provider.</p>
+<p><strong>Half the hosts bill the grammar as input and half do not.</strong> Where it is
+billed, a large catalogue competes with the document for room and <code>$defs</code> with
+one reference each is the most expensive way to write one. Where it is free, the
+same condition costs a fraction of the tokens, so cost per cell depends on the
+host and not only on the condition.</p>
+<p><strong>Open models have no count limits worth planning around.</strong> Llama, Mistral and
+DeepSeek accepted every count probe up to the context window or the patience of
+the client. A condition that fails on Claude and passes on Llama is measuring
+the compiler, not the model, and the benchmark has to say which it meant.</p>
+<p><strong>Two backends fail silently and one cannot be constrained at all.</strong> An
+oversized schema on <code>gpt-oss-120b</code>, and an unsupported regex feature on
+<code>gpt-oss-120b</code> or <code>deepseek-v3.2</code>, come back as HTTP 200 with no completion,
+which a runner will record as a transport fault rather than as a refused
+condition. <code>phi-4</code> takes no schema whatever, so an enforced arm on it is an
+unenforced arm with a misleading name. Both need checking at the point where a
+cell is recorded, not in the aggregate.</p>
+<p><strong>A pattern is only portable if it is plain.</strong> Anchors, classes, bounded
+repeats, alternation and non-greedy quantifiers compile everywhere measured.
+Lookaround and backreferences compile nowhere that enforces them, and on
+<code>deepseek-v3.2</code> a lookahead compiles and is then ignored, which is worse than a
+refusal because the grammar silently stops enforcing the thing it was added for.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../hf-endpoints/" class="md-footer__link md-footer__link--prev" aria-label="Previous: HF endpoints">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                HF endpoints
+              </div>
+            </div>
+          </a>
+        
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.code.copy","navigation.footer","search.highlight"],"redirect":null,"search":"../assets/javascripts/workers/search.7d14d953.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.c04ba553.min.js"></script>
+      
+    
+  </body>
+</html>

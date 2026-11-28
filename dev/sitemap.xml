@@ -39,4 +39,7 @@
       <url>
         <loc>https://OO-LD.github.io/oold-llm-bench/dev/hf-endpoints/</loc>
       </url>
+      <url>
+        <loc>https://OO-LD.github.io/oold-llm-bench/dev/provider-limits/</loc>
+      </url>
 </urlset>
