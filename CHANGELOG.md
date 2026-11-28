@@ -2,6 +2,24 @@
 
 <!-- version list -->
 
+## v0.10.1 (2026-11-28)
+
+### Bug Fixes
+
+- **corpus**: Digest a module in the same order on every platform
+  ([`5ce205b`](https://github.com/OO-LD/oold-llm-bench/commit/5ce205b8850b8e4be474ee84cb8332c981783dd7))
+
+### Continuous Integration
+
+- Fetch the schema.org module before the tests
+  ([`96c5251`](https://github.com/OO-LD/oold-llm-bench/commit/96c5251ea1ad82c9f52ef61c171ba9f0f67df1c8))
+
+### Documentation
+
+- Show the playground building a recipe graph in zen mode
+  ([`625b593`](https://github.com/OO-LD/oold-llm-bench/commit/625b593a19cf07fdcafd4d918296d7514d52af49))
+
+
 ## v0.10.0 (2026-11-28)
 
 ### Bug Fixes
