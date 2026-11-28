@@ -5,6 +5,8 @@ and an unconstrained one both produce. If the two needed different readers, a
 measured difference between them would be partly a difference between readers.
 """
 
+from typing import ClassVar
+
 import pytest
 
 from oold_llm_bench.extract import extract_json
@@ -13,6 +15,71 @@ from oold_llm_bench.grading import Quantity
 
 def values(result):
     return {(t.prop, t.value) for t in result.triples}
+
+
+class TestAQuantityThatSaysWhatItIs:
+    """A nested object naming a class is an entity, whatever keys it carries.
+
+    Which it became came down to the synonym the answer used. Written with
+    `unitText` it had no key in `UNIT_KEYS` and survived as a node; written
+    with `unit` the same quantity was folded to the string `150.0 ml`. Two
+    recipes in one graph came out both ways, so a query that worked against
+    one could not be written against the other.
+    """
+
+    PAIR: ClassVar[dict] = {
+        "id": "e1",
+        "type": "HowToSupply",
+        "requiredQuantity": {"type": "QuantitativeValue", "value": 150, "unit": "ml"},
+    }
+
+    def test_it_stays_an_entity_rather_than_a_string(self):
+        result = extract_json(self.PAIR)
+        assert "QuantitativeValue" in result.classes.values()
+        assert not any(isinstance(triple.value, str) and "150" in triple.value for triple in result.triples)
+
+    def test_the_holder_points_at_it(self):
+        result = extract_json(self.PAIR)
+        pointed = [t for t in result.triples if t.prop == "required_quantity"]
+        assert len(pointed) == 1
+        assert getattr(pointed[0].value, "key", None) is not None
+
+    def test_the_magnitude_is_held_on_it_and_not_on_the_holder(self):
+        result = extract_json(self.PAIR)
+        held = {t.prop for t in result.triples if t.entity != "e1"}
+        assert "value" in held
+
+    def test_either_spelling_of_the_unit_makes_it_a_node(self):
+        """What was fixed, and the edge of it.
+
+        A quantity is a node under both spellings now, which is what a query
+        needs: before, `unit` folded the whole thing to the string `150.0 ml`
+        and `unitText` did not, so one recipe held a node and the next held a
+        literal.
+
+        The shapes are still not identical one level down. On the node itself
+        a `value` beside a key in `UNIT_KEYS` is read as one quantity, and
+        `unitText` is not in that set, so it stays a property of its own.
+        That is the quantity corpus's reading of an entity, where the entity
+        is the measurement; here the profile says `value` and `unitText` are
+        two properties and both are scored. Pinned as it stands rather than
+        as it should be, so the day it is changed the test says so.
+        """
+        spelled = {**self.PAIR, "requiredQuantity": {"type": "QuantitativeValue", "value": 150, "unitText": "ml"}}
+        for payload in (self.PAIR, spelled):
+            result = extract_json(payload)
+            assert "QuantitativeValue" in result.classes.values()
+            pointed = [t for t in result.triples if t.prop == "required_quantity"]
+            assert getattr(pointed[0].value, "key", None) is not None
+
+        assert len(extract_json(self.PAIR).triples) == 2
+        assert len(extract_json(spelled).triples) == 3
+
+    def test_a_quantity_with_no_class_is_still_folded(self):
+        """The quantity corpus writes one without a class, and a value and a
+        unit together are what it means there."""
+        result = extract_json({"id": "e1", "type": "Length", "size": {"value": 1.75, "unit": "meter"}})
+        assert values(result) == {("size", Quantity(magnitude=1.75, unit="meter"))}
 
 
 class TestShapesEveryArmProduces:

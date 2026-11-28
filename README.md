@@ -26,6 +26,46 @@ answer that parsed still fails to validate. Entities are drawn as nodes, links
 as edges, and a link whose target was never reported as a dashed edge into a red
 node.
 
+### Quickstart
+
+Fetch the schema.org module, write a `.env`, start in zen mode:
+
+```bash
+uv sync --extra playground
+uv run oold-bench fetch-corpus schemaorg --dest ./schemas-sorg
+uv run python -m oold_llm_bench.playground --zen
+```
+
+Minimal `.env` in the working directory, read at start and never overwriting a
+variable already exported:
+
+```bash
+OOLD_BENCH_SCHEMAS=./schemas-sorg
+# Azure AI Foundry, one key for every hosted family
+OOLD_BENCH_API_KEY=<key>
+# OpenAI-compatible base URL; the client appends /chat/completions
+OOLD_BENCH_ENDPOINT=<openai-compatible base url>
+# Anthropic route of the same resource, used by the identity judge
+OOLD_BENCH_ANTHROPIC_ENDPOINT=<anthropic base url>
+```
+
+Zen mode shows the chat, the graph and the status line, and starts with the
+settings a recipe graph was built with:
+
+| | |
+| --- | --- |
+| Extraction | `DeepSeek-V4.1-Flash` on `catalog-enforced-strict`, `multi_step`, shortlist 3 |
+| Questions | `gpt-5-mini`, on the Ask the graph tab |
+| Identity judge | `claude-haiku-4-5` |
+| Catalogue | `demo`, nine classes: Person, Organization, Place, HowTo, Product, Substance, Event, Occupation, Offer |
+| Client | provider, so every message is a live call |
+
+Measured on a three-ingredient recipe: 7 s, 10 nodes, 12 edges, each supply
+with its item and amount. `--model claude-sonnet-5-5` also builds the graph,
+in 19 s. Pass `--arm` only with a `-strict` arm on the 5-5 Claude models: a
+non-strict arm forces a tool call, which they reject with a 400. `?zen=0` in
+the address bar leaves zen mode.
+
 Orchestration, arm and model are chosen in the interface, and every agent is
 built through `runner.adapter.build_agent`, so a run here is the run a grid cell
 would make.

@@ -1,0 +1,13 @@
+{
+  "title": "Recipe",
+  "properties": {
+    "nutrition": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "recipeYield": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    }
+  }
+}

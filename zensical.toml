@@ -23,6 +23,7 @@ nav = [
     { "Running" = [
         { "Local stack" = "local-stack.md" },
         { "HF endpoints" = "hf-endpoints.md" },
+        { "Grammar limits by provider" = "provider-limits.md" },
     ] },
 ]
 

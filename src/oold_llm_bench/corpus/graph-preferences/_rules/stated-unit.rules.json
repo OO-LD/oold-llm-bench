@@ -1,0 +1,14 @@
+[
+  {
+    "$comment": "A document prints a unit, not a code for one. schema.org offers two slots for the same fact: `unitText`, which is the string a page writes, and `unitCode` for the UN/CEFACT Common Code, which is `MLT` where the page says `ml`. No document this benchmark reads prints a code, no corpus here states one as ground truth, and offering a second slot for a fact the first already holds is how one amount comes back split across two properties. Removing it also closes one half of a shape split: the reader folds a value beside `unit` or `unitCode` into a single quantity and leaves `unitText` as a property of its own, so which slot an answer reached for decided whether the measurement was a node or a string. With `unitCode` gone and `unit` not a property schema.org declares, the only unit slot offered is the one the page writes.",
+    "evidence": "measured",
+    "select": {
+      "declaring": "unitCode"
+    },
+    "patch": {
+      "properties": {
+        "unitCode": null
+      }
+    }
+  }
+]

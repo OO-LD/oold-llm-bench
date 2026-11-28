@@ -473,8 +473,15 @@ class TestACorpusThatBringsItsOwnShape:
         sent = client.response_format
         assert sent is not None
         items = sent["properties"]["entities"]["items"]
+        exclusive = {"onlyMass", "onlyLength"}
         for branch in items["anyOf"]:
-            assert len(branch["properties"]) <= 3
+            # The class slot, the shared one, the one this class alone
+            # declares, and the id every entity carries so another can point
+            # at it. What a branch must not hold is another class's own.
+            assert len(branch["properties"]) <= 4
+            assert "id" in branch["properties"]
+            mine = exclusive & set(branch["properties"])
+            assert len(mine) <= 1, branch["properties"]
 
     def test_a_task_without_its_own_shape_still_gets_the_quantity_one(self):
         cell = Cell(

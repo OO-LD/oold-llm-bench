@@ -1,0 +1,23 @@
+{
+  "title": "CreativeWork",
+  "properties": {
+    "materialExtent": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "aggregateRating": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "contentRating": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "size": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "text": null
+  },
+  "$comment": "`text` removed. A profile building a typed graph has no use for the document's own prose restated as a value: it was chosen in every run and filled with the lines the structured properties already held, 98 to 125 extra values over thirty documents, and two attempts to discourage it by description made it more attractive rather than less. `description` stays, because a corpus states one as a fact about the thing rather than as a copy of the page."
+}

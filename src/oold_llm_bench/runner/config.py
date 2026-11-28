@@ -86,6 +86,25 @@ class Condition:
     A condition rather than a default: requiring it lowers the score on five
     models of six, and what a model writes there says what it thought it was
     reading, so it is worth being able to ask."""
+    constrain_properties: bool = True
+    """Whether the property step's answer is bound by a grammar.
+
+    On, as every recorded result was taken. Off is how the enumeration's
+    worth is counted: a name the step answers that it was never offered is
+    dropped either way, so a constrained run cannot say whether the model
+    would have invented one."""
+    property_flags: bool = False
+    """Whether the property step answers a boolean per property.
+
+    The same question in a shape that carries no enumeration. A provider
+    refuses an enumeration of a hundred and thirty-three strings as too
+    complex to compile, however short the array is bounded, and a fixed
+    object of booleans compiles at once.
+
+    Its own axis because it trades two measured things against each other:
+    the answer grows roughly twentyfold, and every property becomes a
+    decision rather than something to recall, which is where the step's
+    omissions come from."""
     plan_retry: bool = False
     """Whether a plan call that answered nothing is asked again.
 
@@ -186,6 +205,8 @@ class Condition:
             (self.embed_nested, "embedded"),
             (self.strict_readings, "strict-readings"),
             (self.plan_retry, "retry"),
+            (self.property_flags, "flags"),
+            (not self.constrain_properties, "loose-properties"),
             (bool(self.reasoning), f"think:{self.reasoning}"),
             (bool(self.language), self.language or ""),
         )
@@ -204,6 +225,8 @@ class Condition:
             "orchestration": self.orchestration,
             "shortlist_k": self.shortlist_k,
             "plan_retry": self.plan_retry,
+            "property_flags": self.property_flags,
+            "constrain_properties": self.constrain_properties,
             "property_evidence": self.property_evidence,
             "describe_catalogue": self.describe_catalogue,
             "pin_units": self.pin_units,

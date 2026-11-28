@@ -1,0 +1,10 @@
+{
+  "title": "HowToItem",
+  "properties": {
+    "requiredQuantity": {
+      "x-graph-single": true,
+      "$comment": "Description refined: schema.org's wording invites the amount onto the thing.",
+      "description": "The required quantity of the item(s). How much of this supply's item is needed. It belongs here and not on the item, which is the thing itself rather than an amount of it."
+    }
+  }
+}

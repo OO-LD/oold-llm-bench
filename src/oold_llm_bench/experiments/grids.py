@@ -120,6 +120,19 @@ def _wdc(per_class: int, schemas: Path | None) -> list[TaskRecord]:
     return wdc_tasks(per_class)
 
 
+def _supply(per_class: int, schemas: Path | None) -> list[TaskRecord]:
+    """Procedures consuming amounts of things, the one corpus here that reifies.
+
+    ``per_class`` is a document count and not a count per class: every drawn
+    document holds one procedure and several supplies, so the mix of classes
+    is what the draw produced. See
+    :func:`~oold_llm_bench.experiments.corpora.supply_tasks`.
+    """
+    from oold_llm_bench.experiments.corpora import supply_tasks
+
+    return supply_tasks(per_class, schemas)
+
+
 def _wikidata_own_words(per_class: int, schemas: Path | None) -> list[TaskRecord]:
     """The same tasks, with each slot described as Wikidata describes it.
 
@@ -432,6 +445,25 @@ GRIDS: dict[str, Grid] = {
                 "Against multi-step-chain: a generated document states exactly its "
                 "entity's known facts, so a drop here is the chain's own error "
                 "compounding and not Wikidata's coverage showing up a second time."
+            ),
+        ),
+        Grid(
+            name="graph-supply",
+            summary="A relation that carries an amount, written as a relation and not as prose",
+            conditions=_STEP_CONDITIONS,
+            tasks=_supply,
+            per_class=30,
+            dimensions=("entity", "class", "property", "value"),
+            needs_schemas=False,
+            workers=12,
+            notes=(
+                "The end the whole profile was built against, and the one number that was "
+                "only ever taken by a scratch script. A document says a procedure uses four "
+                "ounces of something, and the amount belongs to the pair rather than to "
+                "either end, so a graph filing it on the ingredient has lost what it was "
+                "for. Entity and class are reported beside property and value because the "
+                "failure moves between them: the supply objects are the entities most often "
+                "missed, and the item is the class most often wrong."
             ),
         ),
         Grid(

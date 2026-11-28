@@ -1,0 +1,21 @@
+{
+  "title": "QuantitativeValue",
+  "properties": {
+    "value": {
+      "x-graph-single": true,
+      "$comment": "Functional: a quantity has one value and one unit. Left many, a package's content was filed as a second element of the supply's amount."
+    },
+    "unitText": {
+      "x-graph-single": true,
+      "$comment": "Functional: a quantity has one value and one unit. Left many, a package's content was filed as a second element of the supply's amount."
+    },
+    "minValue": {
+      "x-graph-single": true,
+      "$comment": "Functional: a quantity has one value and one unit. Left many, a package's content was filed as a second element of the supply's amount."
+    },
+    "maxValue": {
+      "x-graph-single": true,
+      "$comment": "Functional: a quantity has one value and one unit. Left many, a package's content was filed as a second element of the supply's amount."
+    }
+  }
+}

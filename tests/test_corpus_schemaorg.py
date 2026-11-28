@@ -5,6 +5,7 @@ import json
 import os
 import random
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -2123,7 +2124,16 @@ class TestALexicalKindCarriesItsForm:
         pattern = re.compile(_LEXICAL_PATTERN[Kind.DURATION])
         assert pattern.match("PT1H30M")
         assert not pattern.match("90 minutes")
-        assert not pattern.match("P")
+
+    def test_the_duration_pattern_carries_no_lookaround(self):
+        """vLLM's grammar backend cannot compile one, and refused every
+        schema.org cell with a duration property outright. The cost is that a
+        bare `P` now validates, which the pattern was never the last defence
+        against: it is here for the notation."""
+        from oold_llm_bench.corpus.schemaorg import _LEXICAL_PATTERN
+
+        for written in _LEXICAL_PATTERN.values():
+            assert "(?=" not in written and "(?!" not in written and "(?<" not in written
 
     def test_a_kind_whose_json_type_already_says_it_carries_none(self):
         from oold_llm_bench.corpus.schemaorg import _LEXICAL_PATTERN, Kind
@@ -2159,12 +2169,15 @@ class TestAnEmbeddedObjectIsSomethingAnAnswerCanFill:
         built = nested_schema(self._address(corpus), list(corpus.values()), Variant.NATIVE)
         assert set(built["items"]["properties"]) >= {"streetAddress", "postalCode"}
 
-    def test_an_embedded_object_carries_an_id_so_anything_may_point_at_it(self, corpus):
-        """A serialisation choice and not an identity claim: the reader already
-        takes an embedded entity for one that may be pointed at, and the id is
-        what a segmented arm pins and what a later edge names."""
+    def test_an_embedded_object_carries_no_id(self, corpus):
+        """Nothing points at one by key, so it never needed one, and the slot
+        was the only place on the object that took an entity key. Told in
+        words it was not a reference, the step used it as one anyway: four
+        supplies came back carrying the right amounts and no `item`, each
+        named after the ingredient it was for. The reader derives the key from
+        where the object sits."""
         built = nested_schema(self._address(corpus), list(corpus.values()), Variant.NATIVE)
-        assert built["items"]["properties"]["id"]["type"] == "string"
+        assert "id" not in built["items"]["properties"]
 
     def test_an_embedded_object_says_which_class_it_is(self, corpus):
         built = nested_schema(self._address(corpus), list(corpus.values()), Variant.NATIVE)
@@ -2187,31 +2200,99 @@ class TestAnEmbeddedObjectIsSomethingAnAnswerCanFill:
         assert "anyOf" not in built["items"]
         assert set(built["items"]["properties"]) >= {"streetAddress", "value", "unitText"}
 
-    def test_the_target_contributes_the_slots_it_declares_and_not_the_rest(self, corpus):
-        """``Thing`` gives every class ``name``, so repeating it inside every
-        embedding would add a key that says nothing about the range."""
+    def test_the_target_contributes_an_inherited_slot_too(self, corpus):
+        """An embedded object is not a class in a catalogue, where repeating
+        `name` would be noise. It is the only place its own literals can go,
+        and without the inherited ones a quantity had nowhere to put the name
+        of the thing it measured."""
         built = nested_schema(self._address(corpus), list(corpus.values()), Variant.NATIVE)
         assert "name" in {slot.name for slot in corpus["PostalAddress"].slots}
-        assert "name" not in built["items"]["properties"]
+        assert "name" in built["items"]["properties"]
 
-    def test_the_target_stops_at_the_catalogue_cap(self):
-        """One cap for the catalogue entry, the branches and the answer shape,
-        so an embedded property is one the entry for that class also shows."""
+    def test_the_target_carries_every_slot_unless_a_cap_is_asked_for(self):
+        """A dump truncates nothing on its own, so an embedded object is the
+        whole class and not the part of it that fitted."""
         wide = SchemaClass(
             name="Wide",
             slots=tuple(Slot(name=f"p{n}", kind=Kind.TEXT) for n in range(CATALOGUE_SLOTS + 8)),
         )
-        built = nested_schema(Nested(name="holds", ranges=("Wide",)), [wide], Variant.NATIVE)
-        assert len(built["items"]["properties"]) == CATALOGUE_SLOTS + 2
+        nested = Nested(name="holds", ranges=("Wide",))
+        # The slots plus the class slot, which is the only bookkeeping left.
+        assert len(nested_schema(nested, [wide], Variant.NATIVE)["items"]["properties"]) == CATALOGUE_SLOTS + 9
+        asked = nested_schema(nested, [wide], Variant.NATIVE, CATALOGUE_SLOTS)
+        assert len(asked["items"]["properties"]) == CATALOGUE_SLOTS + 1
 
     def test_a_range_the_collection_does_not_describe_contributes_nothing(self):
         built = nested_schema(Nested(name="holds", ranges=("NobodyDeclaredThis",)), [], Variant.NATIVE)
-        assert set(built["items"]["properties"]) == {"id", "type"}
+        assert set(built["items"]["properties"]) == {"type"}
 
     def test_the_renamed_variant_renames_the_slots_inside_the_object(self, corpus):
         built = nested_schema(self._address(corpus), list(corpus.values()), Variant.RENAMED)
         assert property_identifier("streetAddress", Variant.RENAMED) in built["items"]["properties"]
         assert "streetAddress" not in built["items"]["properties"]
+
+
+class TestAnEmbeddedObjectCanNameWhatItPointsAt:
+    """An entity written in place still points at entities stated elsewhere.
+
+    A supply states how much of something a step needs and names the product
+    it needs that much of. With the slots alone that second half exists
+    nowhere in the schema, so the product comes out with nothing pointing at
+    it.
+    """
+
+    SUPPLY = SchemaClass(
+        name="HowToSupply",
+        slots=(),
+        parents=("ListItem",),
+        links=(Link(name="item", ranges=("Product",)),),
+    )
+    PRODUCT = SchemaClass(name="Product", slots=(Slot(name="sku", kind=Kind.TEXT),))
+    HOLDER = Nested(name="supply", ranges=("HowToSupply",))
+
+    def _built(self, offered):
+        return nested_schema(self.HOLDER, [self.SUPPLY, self.PRODUCT], Variant.NATIVE, None, 1, offered)
+
+    def test_the_object_carries_a_slot_for_what_it_points_at(self):
+        built = self._built(["Product"])
+        assert "item" in built["items"]["properties"]
+        # One target and not an array of one: a link written inside an object
+        # says what it points at by its type.
+        assert built["items"]["properties"]["item"]["x-oold-range"] == ["Product"]
+
+    def test_a_link_no_offered_class_can_satisfy_is_left_out(self):
+        """Offering it would give the object a relation nothing on the page
+        can fill, which is the rule :func:`offerable_links` already applies."""
+        assert "item" not in self._built(["Recipe"])["items"]["properties"]
+
+    def test_a_caller_naming_no_offered_class_gets_no_link(self):
+        """The ids a link points at are the plan's, and nothing here knows
+        whether the plan can hold one."""
+        assert "item" not in self._built(None)["items"]["properties"]
+
+    def test_a_link_the_target_inherits_counts(self):
+        """The slot rule above is about noise, and this is the other case:
+        ``HowToSupply`` declares no link at all and takes ``item`` from
+        ``ListItem``, so declared-only would leave the object no way to name
+        anything."""
+        inheriting = SchemaClass(
+            name="HowToSupply",
+            slots=(),
+            parents=("ListItem",),
+            links=(Link(name="item", ranges=("Product",), inherited=True),),
+        )
+        assert inheriting.own_links == ()
+        built = nested_schema(self.HOLDER, [inheriting, self.PRODUCT], Variant.NATIVE, None, 1, ["Product"])
+        assert "item" in built["items"]["properties"]
+
+    def test_the_range_of_that_link_is_declared_for_the_agent_to_pin(self):
+        """A slot the pipeline cannot pin is a free string, and the entity it
+        names is outside the plan. The class declaring it is never offered as
+        an answer, so the offered set alone does not reach it."""
+        from oold_llm_bench.corpus.schemaorg import ranges_of
+
+        holder = SchemaClass(name="HowTo", slots=(), nested=(self.HOLDER,))
+        assert ranges_of([holder], [holder, self.SUPPLY, self.PRODUCT])["item"] == ["Product"]
 
 
 class TestHowDeepAnEmbeddingGoes:
@@ -2266,22 +2347,30 @@ class TestTheAnswerShapeIsUnchangedWithTheAxisOff:
     @pytest.mark.parametrize(
         ("variant", "digest"),
         [
-            (Variant.NATIVE, "0a565c6bd20496b51629e10173037f8f62ed74cedcfab32f3177a16466ed2cad"),
-            (Variant.RENAMED, "6c0fc89a2a86a7d6ae20353b020b4e8f7e76896d09c7b483582ed65465f585f3"),
+            (Variant.NATIVE, "2013bef0272abbb43595c9045e918bf95c638a028a52e455227cd3ba6adb6438"),
+            (Variant.RENAMED, "8f8980b84fea5b6b05e0d39ad505555f731b045b121d376555ff40488562f03a"),
         ],
     )
     def test_the_answer_schema_hashes_as_it_did(self, tmp_path, variant, digest):
+        """Repinned when the profile declared a quantity's value and unit
+        functional: they are now the value itself rather than an array of
+        one, which is a deliberate change to the shape and is what this
+        guard is for catching when nobody asked for it."""
         write_corpus(tmp_path)
         assert self._digest(answer_schema(load_classes(tmp_path), variant)) == digest
 
     @pytest.mark.parametrize(
         ("variant", "digest"),
         [
-            (Variant.NATIVE, "848ae7691bf5f43dcaf13b5e295488382612ed2705710121f5b67e129d5523fd"),
-            (Variant.RENAMED, "3e9829c1a1afd8049aa8aad9398bf73d0e082adbb2878b40d13bd8526eb87dcb"),
+            (Variant.NATIVE, "e646ea3fda3886af259287f2e26a1e9c18679e23fca2f8c4b524308c597ade03"),
+            (Variant.RENAMED, "e2879badb19d42a4b61cd7a844ee456d061e0785f12b54df21fd8b70412f0a46"),
         ],
     )
     def test_the_branches_hash_as_they_did(self, tmp_path, variant, digest):
+        """Repinned when the profile began describing `Product`: the patch
+        applies on a name match to any collection, this fixture included, so
+        a deliberate change to what a class means moves the shape. The guard
+        is for a change nobody asked for, and it caught this one as it should."""
         write_corpus(tmp_path)
         assert self._digest(branches_for(load_classes(tmp_path), variant)) == digest
 
@@ -2328,18 +2417,20 @@ class TestTheStricterReadingIsOffByDefault:
 
         Read against the collection rather than the fixture, because what the
         gates catch is a container target and a target that is the holder's
-        own ancestor, and the two properties that demonstrate it are real
-        ones: `recipeIngredient` offers an `ItemList`, `value` offers the
-        `StructuredValue` a `QuantitativeValue` already is.
+        own ancestor, and the property that demonstrates it is a real one:
+        `recipeInstructions` offers a container.
+
+        `QuantitativeValue.value` used to demonstrate the second half and no
+        longer can: the profile states its range, so both readings make it a
+        number. That is the point of stating it, and a test that wanted the
+        gate to be the only route would be pinning the defect.
         """
         from oold_llm_bench.playground.corpora import schemas_directory
 
         loose = {cls.name: cls for cls in load_classes(schemas_directory())}
         strict = {cls.name: cls for cls in load_classes(schemas_directory(), strict_readings=True)}
-        assert "recipeIngredient" in {link.name for link in loose["Recipe"].own_links}
-        assert "recipeIngredient" in {item.name for item in strict["Recipe"].own_nested}
-        assert "value" in {item.name for item in loose["QuantitativeValue"].own_nested}
-        assert "value" in {slot.name for slot in strict["QuantitativeValue"].own_slots}
+        assert "recipeInstructions" in {link.name for link in loose["Recipe"].own_links}
+        assert "recipeInstructions" in {item.name for item in strict["Recipe"].own_nested}
 
 
 class TestTheStricterReadingOfAnAmbiguousProperty:
@@ -2416,7 +2507,7 @@ class TestTheAnswerShapeWithTheAxisOn:
         offered = [corpus["Residence"]]
         alone = embedded_for(offered, Variant.NATIVE)
         wider = embedded_for(offered, Variant.NATIVE, targets=list(corpus.values()))
-        assert set(alone["Residence"]["address"]["items"]["properties"]) == {"id", "type"}
+        assert set(alone["Residence"]["address"]["items"]["properties"]) == {"type"}
         assert "streetAddress" in wider["Residence"]["address"]["items"]["properties"]
 
     def test_a_class_declaring_no_embedding_is_left_out_of_the_delta(self, corpus):
@@ -2518,10 +2609,10 @@ class TestWhichClassesTheCollectionOnlyEverEmbeds:
 class TestTheLinksAClassIsOffered:
     """A class that can type a thing and not attach it states no edge.
 
-    Measured on one recipe page over a 63-class catalogue: 28 entities, every
-    one correctly typed as a HowToStep or a HowToSupply, and not a single
-    link. `Recipe` declares `recipeIngredient` and inherits `step`, `supply`
-    and `tool` from `HowTo`.
+    One recipe page came back with every entity correctly typed as a
+    HowToStep or a HowToSupply and not a single link. `Recipe` declares
+    `recipeIngredient` and inherits `step`, `supply` and `tool` from
+    `HowTo`.
     """
 
     def _collection(self):
@@ -2529,51 +2620,160 @@ class TestTheLinksAClassIsOffered:
 
         return load_classes(schemas_directory())
 
-    def test_a_parents_relations_are_offered_to_the_child(self):
-        from oold_llm_bench.corpus.schemaorg import offerable_links, parents_of
+    def test_a_branch_carries_what_the_class_inherits(self):
+        """Answered the catalogue's way, a `HowToSection` lost every
+        `CreativeWork` relation and the step list became inexpressible."""
+        from oold_llm_bench.corpus.schemaorg import offerable_links
 
         classes = self._collection()
         by = {c.name: c for c in classes}
-        kept, _ = offerable_links(by["Recipe"], [c.name for c in classes], parents_of(classes))
-        assert {"step", "supply", "tool"} <= {link.name for link in kept}
+        names = [c.name for c in classes]
+        kept, _ = offerable_links(by["Recipe"], names)
+        assert "step" in {link.name for link in kept}
+        # Everything the ancestor declares except what the profile says this
+        # class does not carry: a work can be made of something and a planned
+        # process cannot, so `material` stops at `CreativeWork`.
+        # Through `resolve` and not `load`: a claim about a kind of class is
+        # stated as a rule, and reading the class files alone would miss it.
+        from oold_llm_bench.corpus.preferences import resolve, suppressed
+        from oold_llm_bench.playground.corpora import schemas_directory
 
-    def test_a_grandparents_are_not(self):
-        """Admitting the whole chain gives Recipe 83 properties against 18,
-        almost all of them CreativeWork's, which is what declaring-only
-        avoids."""
-        from oold_llm_bench.corpus.schemaorg import offerable_links, parents_of
+        loaded = [json.loads(path.read_text(encoding="utf-8")) for path in schemas_directory().glob("*.schema.json")]
+        raw = {schema["title"]: schema for schema in loaded if schema.get("title")}
+        lineage = {
+            name: tuple(ref.get("$ref", "")[: -len(".schema.json")] for ref in (schema.get("allOf") or []))
+            for name, schema in raw.items()
+        }
+        gone = {name for names in suppressed(resolve(raw, lineage)).values() for name in names}
+        inherited = {link.name for link in by["CreativeWork"].own_links} - gone
+        assert inherited <= {link.name for link in kept}
+
+    def test_an_entry_states_what_the_class_declares(self):
+        """JSON Schema composes, so the entry above states the rest."""
+        from oold_llm_bench.corpus.schemaorg import offerable_links
 
         classes = self._collection()
         by = {c.name: c for c in classes}
-        kept, _ = offerable_links(by["Recipe"], [c.name for c in classes], parents_of(classes))
-        creative_work_only = {link.name for link in by["CreativeWork"].own_links}
-        assert not ({link.name for link in kept} & creative_work_only - {"step", "supply", "tool"})
-        assert len(kept) < 20
+        names = [c.name for c in classes]
+        kept, _ = offerable_links(by["Recipe"], names, declared_only=True)
+        assert "step" not in {link.name for link in kept}
+        assert "recipeInstructions" in {link.name for link in kept}
+        assert "step" in {link.name for link in offerable_links(by["HowTo"], names, declared_only=True)[0]}
+
+    def test_a_redefined_property_counts_as_declared(self):
+        """A name the class states itself wins over the inherited one, so the
+        entry has to carry it however far up it was first declared."""
+        from oold_llm_bench.corpus.schemaorg import offerable_links
+
+        classes = self._collection()
+        redefined = [
+            (cls, link)
+            for cls in classes
+            for link in cls.own_links
+            if any(link.name in {other.name for other in base.links} for base in classes if base.name in cls.parents)
+        ]
+        assert redefined, "no class redefines an inherited link, so the rule is untested"
+        cls, link = redefined[0]
+        kept, _ = offerable_links(cls, [c.name for c in classes], declared_only=True)
+        assert link.name in {one.name for one in kept}
 
     def test_a_link_no_offered_class_can_satisfy_is_dropped(self):
-        from oold_llm_bench.corpus.schemaorg import offerable_links, parents_of
+        from oold_llm_bench.corpus.schemaorg import offerable_links
 
         classes = self._collection()
         by = {c.name: c for c in classes}
-        kept, dropped = offerable_links(by["Recipe"], ["Recipe", "ItemList"], parents_of(classes))
-        assert "supply" in {link.name for link in dropped}
-        assert "supply" not in {link.name for link in kept}
+        kept, dropped = offerable_links(by["Recipe"], ["Recipe", "ItemList"])
+        assert "step" in {link.name for link in dropped}
+        assert "step" not in {link.name for link in kept}
 
     def test_the_drop_is_reported_rather_than_silent(self):
-        from oold_llm_bench.corpus.schemaorg import parents_of, warn_unreachable_links
+        from oold_llm_bench.corpus.schemaorg import warn_unreachable_links
 
         classes = self._collection()
         by = {c.name: c for c in classes}
-        notes = warn_unreachable_links([by["Recipe"]], ["Recipe", "ItemList"], parents_of(classes))
-        assert notes and "supply" in notes[0]
-        assert "Recipe" in notes[0]
+        notes = warn_unreachable_links([by["HowTo"]], ["HowTo", "ItemList"])
+        assert notes and "step" in notes[0]
+        assert "HowTo" in notes[0]
 
     def test_a_catalogue_that_satisfies_everything_warns_about_nothing(self):
-        from oold_llm_bench.corpus.schemaorg import parents_of, warn_unreachable_links
+        from oold_llm_bench.corpus.schemaorg import warn_unreachable_links
 
         classes = self._collection()
         by = {c.name: c for c in classes}
-        assert warn_unreachable_links([by["Recipe"]], [c.name for c in classes], parents_of(classes)) == []
+        assert warn_unreachable_links([by["Recipe"]], [c.name for c in classes]) == []
+
+
+class TestTheCatalogueIsClosedUpwards:
+    """A catalogue is read by following what an entry extends.
+
+    Built by link closure alone, most classes had an ancestor nowhere in the
+    catalogue, so `ContactPoint` named a `StructuredValue` that was not there
+    to read.
+    """
+
+    def _collection(self):
+        from oold_llm_bench.playground.corpora import schemas_directory
+
+        return load_classes(schemas_directory())
+
+    def test_every_base_of_a_kept_class_is_kept(self):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        by = {c.name: c for c in classes}
+        kept = set(catalogue_closure(classes, ["Recipe", "HowToSupply", "ContactPoint"]))
+        for name in kept:
+            assert {base for base in by[name].parents if base in by} <= kept, name
+
+    def test_it_follows_every_base_and_not_the_first(self):
+        """A class may declare more than one, and `LocalBusiness` is an
+        `Organization` and a `Place`."""
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        kept = set(catalogue_closure(classes, ["LocalBusiness"]))
+        assert {"Organization", "Place"} <= kept
+
+    def test_the_leaves_asked_for_are_in_it(self):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        assert {"Recipe", "Person"} <= set(catalogue_closure(classes, ["Recipe", "Person"]))
+
+    def test_a_link_depth_pulls_in_what_the_leaves_point_at(self):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        near = set(catalogue_closure(classes, ["Recipe"]))
+        reached = set(catalogue_closure(classes, ["Recipe"], link_depth=1))
+        assert "Diet" in reached
+        assert "Diet" not in near
+        assert near <= reached
+
+    def test_a_nested_class_is_never_offered(self):
+        """It reaches a document inside the property holding it, so offering
+        it to the step that chooses classes would plan an entity with nowhere
+        to live."""
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        reached = set(catalogue_closure(classes, ["Recipe", "Person"], link_depth=2))
+        assert not {"HowToSupply", "ItemList", "ListItem", "QuantitativeValue"} & reached
+
+    def test_what_a_link_brings_in_is_closed_upwards_too(self):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        by = {c.name: c for c in classes}
+        kept = set(catalogue_closure(classes, ["Recipe"], link_depth=1))
+        for name in kept:
+            assert {base for base in by[name].parents if base in by} <= kept, name
+
+    def test_a_name_the_collection_does_not_hold_is_ignored(self):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure
+
+        classes = self._collection()
+        assert catalogue_closure(classes, ["NoSuchClass"]) == ()
 
 
 class TestTheStricterReadingAgainstTheCollection:
@@ -2607,7 +2807,9 @@ class TestTheStricterReadingAgainstTheCollection:
     def test_an_ingredient_is_the_property_value_and_not_the_list_it_sits_in(self, loose, strict):
         """`recipeIngredient` points at an `ItemList` or embeds a
         `PropertyValue`, and an ingredient is not a list member."""
-        assert [link.ranges for link in loose["Recipe"].own_links if link.name == "recipeIngredient"] == [("ItemList",)]
+        assert [item.ranges for item in loose["Recipe"].own_nested if item.name == "recipeIngredient"] == [
+            ("ItemList",)
+        ]
         assert [item.ranges for item in strict["Recipe"].own_nested if item.name == "recipeIngredient"] == [
             ("PropertyValue",)
         ]
@@ -2615,11 +2817,20 @@ class TestTheStricterReadingAgainstTheCollection:
     def test_a_quantitative_values_value_is_the_number_its_description_recommends(self, loose, strict):
         """Embedding the `StructuredValue` it also admits would nest a thing
         inside its own kind, and of the three literals left the description
-        names one."""
-        assert [item.ranges for item in loose["QuantitativeValue"].own_nested if item.name == "value"] == [
-            ("StructuredValue",)
-        ]
-        assert [slot.kind for slot in strict["QuantitativeValue"].own_slots if slot.name == "value"] == [Kind.NUMBER]
+        names one.
+
+        Both readings now, where only the stricter one used to. The loose
+        reading preferred the structured branch, so a measurement had no
+        numeric slot at all and the only number on offer under
+        `supply.requiredQuantity` was `minValue`; the profile states the
+        range schema.org's own entry recommends, and the rule is no longer
+        what this depends on.
+        """
+        for reading in (loose, strict):
+            assert [slot.kind for slot in reading["QuantitativeValue"].own_slots if slot.name == "value"] == [
+                Kind.NUMBER
+            ]
+            assert "value" not in {item.name for item in reading["QuantitativeValue"].own_nested}
 
     def test_a_recipes_nutrition_stays_the_object_it_only_ever_was(self, loose, strict):
         """One reading offered, so the rule has nothing to decide."""
@@ -2631,7 +2842,7 @@ class TestTheStricterReadingAgainstTheCollection:
         """`supply` points at a `HowToSupply` and nothing else. Dropping the
         target would leave the property unreadable rather than better read,
         and `Recipe` was given these relations deliberately."""
-        offered = {link.name: link.ranges for link in strict["HowTo"].own_links}
+        offered = {item.name: item.ranges for item in strict["HowTo"].own_nested}
         assert offered["supply"] == ("HowToSupply",)
         assert offered["tool"] == ("HowToTool",)
 
@@ -2662,25 +2873,38 @@ class TestTheCatalogueEntryDescribesTheSchema:
         classes = load_classes(schemas_directory())
         return classes, {c.name: c for c in classes}["Recipe"]
 
-    def test_the_entry_lists_the_links_the_branch_carries(self):
-        from oold_llm_bench.corpus.schemaorg import offerable_links, parents_of, render_class
+    def test_the_entry_lists_what_the_class_declares(self):
+        from oold_llm_bench.corpus.schemaorg import offerable_links, render_class
 
         classes, recipe = self._recipe()
         names = [c.name for c in classes]
-        entry = render_class(recipe, Variant.NATIVE, with_links=True, offered=names, parents=parents_of(classes))
-        offered = {link.name for link in offerable_links(recipe, names, parents_of(classes))[0]}
+        entry = render_class(recipe, Variant.NATIVE, with_links=True, offered=names)
+        offered = {link.name for link in offerable_links(recipe, names, declared_only=True)[0]}
         for name in offered:
             assert name in entry, name
 
-    def test_a_parents_relation_appears_in_the_entry(self):
-        from oold_llm_bench.corpus.schemaorg import parents_of, render_class
+    def test_the_entry_names_every_base_it_extends(self):
+        """A reader resolves the inherited half by following them, so one of
+        two bases is half a class: `LocalBusiness` is an `Organization` and a
+        `Place`."""
+        from oold_llm_bench.corpus.schemaorg import render_class
+
+        classes, _ = self._recipe()
+        local = {c.name: c for c in classes}["LocalBusiness"]
+        entry = render_class(local, Variant.NATIVE, with_links=True, offered=[c.name for c in classes])
+        assert "extends: " in entry
+        for base in local.parents:
+            assert base in entry, base
+
+    def test_an_inherited_relation_is_left_to_the_entry_that_declares_it(self):
+        from oold_llm_bench.corpus.schemaorg import render_class
 
         classes, recipe = self._recipe()
-        entry = render_class(
-            recipe, Variant.NATIVE, with_links=True, offered=[c.name for c in classes], parents=parents_of(classes)
-        )
-        assert "supply (link: HowToSupply)" in entry
-        assert "step (link:" in entry
+        names = [cls.name for cls in classes]
+        entry = render_class(recipe, Variant.NATIVE, with_links=True, offered=names)
+        assert "supply (link: HowToSupply)" not in entry
+        # The line carries the property's own gloss before its range.
+        assert "recipeInstructions" in entry and "(link:" in entry
 
     def test_an_entry_asked_for_no_catalogue_still_lists_what_it_declares(self):
         """The old call shape, so a caller that passes neither is unchanged."""
@@ -2688,5 +2912,792 @@ class TestTheCatalogueEntryDescribesTheSchema:
 
         _, recipe = self._recipe()
         entry = render_class(recipe, Variant.NATIVE, with_links=True)
-        assert "recipeIngredient (link:" in entry
+        assert "recipeInstructions" in entry and "(link:" in entry
         assert "supply" not in entry
+
+
+class TestWhichClassesReachAClass:
+    """The catalogue says what a class points at and never what points at it.
+
+    A step choosing between two defensible classes cannot otherwise see that
+    one of them can be attached to the rest of the document and the other
+    cannot. One recipe page had its ingredients typed `Product`, which no
+    property of a `Recipe` can hold, and every one came out isolated.
+    """
+
+    def _collection(self):
+        from oold_llm_bench.playground.corpora import schemas_directory
+
+        classes = load_classes(schemas_directory())
+        return classes, {c.name: c for c in classes}
+
+    def test_a_class_a_property_can_hold_names_the_property(self):
+        from oold_llm_bench.corpus.schemaorg import reached_by
+
+        classes, _ = self._collection()
+        names = [c.name for c in classes]
+        assert ("HowTo", "supply") in reached_by(classes, names)["HowToSupply"]
+
+    def test_the_declaring_class_is_named_once_and_not_every_subclass(self):
+        """`ItemList` came out reached by `accessModeSufficient` from every
+        `CreativeWork` subclass, which is one relation said many times."""
+        from oold_llm_bench.corpus.schemaorg import reached_by
+
+        classes, _ = self._collection()
+        names = [c.name for c in classes]
+        holders = [holder for holder, prop in reached_by(classes, names)["ItemList"] if prop == "accessModeSufficient"]
+        assert holders == ["CreativeWork"]
+
+    def test_a_relation_no_dumped_class_declares_is_not_counted(self):
+        from oold_llm_bench.corpus.schemaorg import reached_by
+
+        classes, _ = self._collection()
+        names = [c.name for c in classes]
+        assert ("Recipe", "material") not in reached_by(classes, names)["Product"]
+
+    def test_a_class_outside_the_catalogue_reaches_nothing_in_it(self):
+        from oold_llm_bench.corpus.schemaorg import reached_by
+
+        classes, _ = self._collection()
+        found = reached_by(classes, ["Recipe", "HowToSupply"])
+        assert set(found) <= {"Recipe", "HowToSupply"}
+        for pairs in found.values():
+            assert all(holder in {"Recipe", "HowToSupply"} for holder, _ in pairs)
+
+    def test_the_entry_says_what_reaches_the_class(self):
+        from oold_llm_bench.corpus.schemaorg import reached_by, render_class
+
+        classes, by = self._collection()
+        names = [c.name for c in classes]
+        entry = render_class(
+            by["HowToSupply"],
+            Variant.NATIVE,
+            with_links=True,
+            offered=names,
+            reached_by=reached_by(classes, names),
+        )
+        assert "reached by: " in entry
+        assert "HowTo.supply" in entry
+
+    def test_the_line_is_not_truncated(self):
+        from oold_llm_bench.corpus.schemaorg import reached_by, render_class
+
+        classes, by = self._collection()
+        names = [c.name for c in classes]
+        incoming = reached_by(classes, names)
+        entry = render_class(by["ItemList"], Variant.NATIVE, with_links=True, offered=names, reached_by=incoming)
+        assert "more" not in entry.split("reached by: ")[1]
+        for holder, prop in incoming["ItemList"]:
+            assert f"{holder}.{prop}" in entry
+
+    def test_an_entry_asked_for_none_of_it_says_nothing(self):
+        from oold_llm_bench.corpus.schemaorg import render_class
+
+        _, by = self._collection()
+        assert "reached by" not in render_class(by["HowToSupply"], Variant.NATIVE, with_links=True)
+
+
+class TestAnEmbeddedObjectHoldsWhatItInherits:
+    """A supply says how much of something a step needs.
+
+    `HowToSupply` declares only `estimatedCost` and takes `requiredQuantity`
+    from `HowToItem`, so a declared-only reading leaves it unable to state a
+    quantity, which is half of what a supply is. The same rule the links
+    already take.
+    """
+
+    def _supply(self, depth, strict=False):
+        from oold_llm_bench.corpus.schemaorg import catalogue_closure, nested_schema
+        from oold_llm_bench.playground.corpora import schemas_directory
+
+        classes = load_classes(schemas_directory(), strict_readings=strict)
+        by = {cls.name: cls for cls in classes}
+        offered = catalogue_closure(classes, ["Recipe", "Person", "Organization", "Product"])
+        held = next(item for item in by["HowTo"].nested if item.name == "supply")
+        return nested_schema(held, classes, Variant.NATIVE, None, depth, offered)["items"]["properties"]
+
+    def test_an_inherited_embedding_is_held(self):
+        assert "requiredQuantity" in self._supply(2)
+
+    def test_it_is_not_held_at_the_level_that_carries_no_embedding(self):
+        """Depth one is slots and links and nothing below, which is the
+        condition every result so far was measured under."""
+        assert "requiredQuantity" not in self._supply(1)
+
+    def test_the_quantity_carries_its_own_properties(self):
+        quantity = self._supply(2)["requiredQuantity"].get("properties") or {}
+        assert {"value", "unitText", "minValue", "maxValue"} <= set(quantity)
+
+    def test_the_quantity_offers_one_slot_for_the_unit_and_not_two(self):
+        """A page writes `ml` and never `MLT`. Offering the code beside the
+        text is a second slot for a fact the first already holds, and it is
+        also the slot whose presence decided whether the reader kept the
+        measurement as a node or folded it to a string."""
+        quantity = self._supply(2)["requiredQuantity"].get("properties") or {}
+        assert "unitCode" not in quantity
+
+    def test_the_amount_itself_is_offered_under_either_reading(self):
+        """It used to need the stricter one, and that cost the corpus its point.
+
+        schema.org gives `value` four ranges and the loose rule prefers the
+        embedding, so a quantity had no numeric slot and a procedure needing
+        four ounces of something was written as a lower bound of four. The
+        profile states the range schema.org's own entry recommends.
+        """
+        loose = self._supply(2)["requiredQuantity"].get("properties") or {}
+        strict = self._supply(2, strict=True)["requiredQuantity"].get("properties") or {}
+        assert "value" in loose
+        assert "value" in strict
+
+    def test_the_thing_supplied_is_still_reachable_beside_it(self):
+        """The quantity is what a supply says about the product, so losing
+        the product to gain the quantity would be no gain."""
+        assert "item" in self._supply(2)
+
+
+class TestABackReferenceRunsThroughNestedObjects:
+    """A nested class is never offered, so a route that passes through one
+    ended at it: `HowTo.supply` reached `HowToSupply` and stopped, and
+    `HowTo.supply.item`, which is what actually reaches a product, appeared
+    in no entry. Asked which class to place an ingredient in, a model reading
+    `Product` saw it reached only by other products.
+    """
+
+    def _corpus(self):
+        return [
+            SchemaClass(name="Thing", slots=(), parents=(), label="Thing", description="A thing."),
+            SchemaClass(
+                name="HowTo",
+                slots=(),
+                parents=("Thing",),
+                label="HowTo",
+                description="Instructions.",
+                nested=(Nested(name="supply", ranges=("HowToSupply",)),),
+            ),
+            SchemaClass(
+                name="HowToSupply",
+                slots=(),
+                parents=("Thing",),
+                label="HowToSupply",
+                description="Something a step consumes.",
+                links=(Link(name="item", ranges=("Thing",)),),
+            ),
+        ]
+
+    def test_the_route_through_a_nested_object_is_named(self):
+        from oold_llm_bench.corpus.schemaorg import reached_by
+
+        found = reached_by(self._corpus(), ["Thing", "HowTo"])
+        assert ("HowTo", "supply.item") in found["Thing"]
+
+    def test_the_route_up_to_the_object_is_kept_too(self):
+        """A nested class out of the offered set still says which entity
+        would hold it."""
+        from oold_llm_bench.corpus.schemaorg import reached_by
+
+        found = reached_by(self._corpus(), ["Thing", "HowTo", "HowToSupply"])
+        assert ("HowTo", "supply") in found["HowToSupply"]
+
+    def test_a_route_whose_far_end_is_not_offered_is_not_named(self):
+        from oold_llm_bench.corpus.schemaorg import reached_by
+
+        assert "Thing" not in reached_by(self._corpus(), ["HowTo"])
+
+    def test_the_holder_is_the_class_the_route_starts_at(self, corpus):
+        from oold_llm_bench.corpus.schemaorg import reached_by
+
+        classes = list(corpus.values())
+        reached = reached_by(classes, [cls.name for cls in classes])
+        for pairs in reached.values():
+            for holder, prop in pairs:
+                assert holder in corpus
+                assert not prop.startswith(".")
+
+
+class TestAMeasurementTakesOneObject:
+    """A supply repeats and a quantity does not. Left unbounded, the amount
+    arrived split across two objects, one carrying the number and the other
+    the unit.
+    """
+
+    def _nested(self, corpus, *, single):
+        from oold_llm_bench.corpus.schemaorg import SINGLE_NESTED, nested_schema
+
+        held = next(
+            (item for cls in corpus.values() for item in cls.nested if (item.name in SINGLE_NESTED) is single),
+            None,
+        )
+        if held is None:
+            pytest.skip("this corpus offers no such nested property")
+        return nested_schema(held, list(corpus.values()), Variant.NATIVE)
+
+    def test_a_measurement_is_one_object(self, corpus):
+        """Said by the type and not by a cap on an array of one: `maxItems`
+        is advisory on at least one provider, which returned two objects
+        under it."""
+        assert self._nested(corpus, single=True)["type"] == "object"
+
+    def test_a_property_that_repeats_is_still_an_array(self, corpus):
+        assert self._nested(corpus, single=False)["type"] == "array"
+
+
+class TestThePreferenceIsAPatch:
+    """The preferred graph structure is a document merged over the vendored
+    collection, not a set of constants nothing outside this package can read.
+    """
+
+    def test_merge_adds_a_member(self):
+        from oold_llm_bench.corpus.preferences import merge
+
+        assert merge({"type": "object"}, {"x-graph-single": True}) == {
+            "type": "object",
+            "x-graph-single": True,
+        }
+
+    def test_merge_recurses_into_an_object(self):
+        from oold_llm_bench.corpus.preferences import merge
+
+        merged = merge({"properties": {"a": {"type": "string"}}}, {"properties": {"b": {"type": "number"}}})
+        assert merged["properties"] == {"a": {"type": "string"}, "b": {"type": "number"}}
+
+    def test_null_removes_the_member_it_names(self):
+        """RFC 7396 section 2, and the one reason the patch never needs to
+        rewrite a list: a refinement is a keyword, not list surgery."""
+        from oold_llm_bench.corpus.preferences import merge
+
+        assert merge({"a": 1, "b": 2}, {"b": None}) == {"a": 1}
+
+    def test_the_target_is_not_modified(self):
+        from oold_llm_bench.corpus.preferences import merge
+
+        base = {"type": "object"}
+        merge(base, {"x-graph-single": True})
+        assert base == {"type": "object"}
+
+    def test_a_refinement_for_a_class_the_collection_lacks_is_ignored(self):
+        """A caller may have loaded a subset, and a refinement is not a class."""
+        from oold_llm_bench.corpus.preferences import apply
+
+        assert apply({"Thing": {"type": "object"}}, {"Absent": {"x-graph-single": True}}) == {
+            "Thing": {"type": "object"}
+        }
+
+    def test_the_constants_come_from_the_patch(self):
+        from oold_llm_bench.corpus.preferences import MANY, SINGLE, load, named, roots
+        from oold_llm_bench.corpus.schemaorg import COLLECTION_LINKS, NESTED_ROOTS, SINGLE_NESTED
+
+        held = load()
+        assert set(NESTED_ROOTS) == set(roots(held))
+        assert named(held, MANY) == COLLECTION_LINKS
+        assert named(held, SINGLE) == SINGLE_NESTED
+
+    def _profiles(self, tmp_path):
+        source = tmp_path / "schemas"
+        source.mkdir()
+        write_corpus(source)
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        stated = tmp_path / "stated"
+        stated.mkdir()
+        (stated / "QuantitativeValue.schema.json").write_text(
+            json.dumps({"title": "QuantitativeValue", "x-graph-written-inside": True}),
+            encoding="utf-8",
+        )
+        (stated / "SingleFamilyResidence.schema.json").write_text(
+            json.dumps({"title": "SingleFamilyResidence", "properties": {"numberOfRooms": {"x-graph-single": True}}}),
+            encoding="utf-8",
+        )
+        return source, empty, stated
+
+    def test_a_second_profile_is_read_instead_of_the_shipped_one(self, tmp_path):
+        """What `patches=` is for, and what it silently did not do.
+
+        The cardinality and the entity boundary were module constants read at
+        render time, so a load under another profile produced classes from
+        that profile and schemas from the shipped one. Two profiles could not
+        be compared in one process, which is the only reason to have the
+        parameter at all.
+        """
+        source, empty, stated = self._profiles(tmp_path)
+        loose = {cls.name: cls for cls in load_classes(source, patches=(empty,))}
+        held = {cls.name: cls for cls in load_classes(source, patches=(stated,))}
+
+        assert not loose["QuantitativeValue"].written_inside
+        assert held["QuantitativeValue"].written_inside
+
+        def rooms(loaded):
+            return next(item for item in loaded["SingleFamilyResidence"].nested if item.name == "numberOfRooms")
+
+        assert not rooms(loose).single
+        assert rooms(held).single
+
+    def test_the_two_profiles_render_different_schemas(self, tmp_path):
+        """The half the parameter did not reach: the answer shape itself."""
+        source, empty, stated = self._profiles(tmp_path)
+        loose = {cls.name: cls for cls in load_classes(source, patches=(empty,))}
+        held = {cls.name: cls for cls in load_classes(source, patches=(stated,))}
+
+        def rendered(loaded):
+            item = next(i for i in loaded["SingleFamilyResidence"].nested if i.name == "numberOfRooms")
+            return nested_schema(item, list(loaded.values()), Variant.NATIVE, 6, 1, None)
+
+        assert rendered(loose)["type"] == "array"
+        assert rendered(held)["type"] == "object"
+
+    def test_a_profile_that_names_no_roots_leaves_every_class_standalone(self, tmp_path):
+        source, empty, _ = self._profiles(tmp_path)
+        assert not any(cls.written_inside for cls in load_classes(source, patches=(empty,)))
+
+    def test_every_rule_says_why_and_how_it_was_reached(self):
+        """A rule applies to classes nobody listed, so its reason is the only
+        thing a reader has. `evidence` separates the refinements that moved a
+        number from the ones that were argued for."""
+        from oold_llm_bench.corpus.preferences import rules
+
+        for rule in rules():
+            assert rule.get("$comment"), rule
+            assert rule.get("evidence") in {"measured", "asserted"}, rule
+            assert rule.get("select"), rule
+            assert isinstance(rule.get("patch"), dict), rule
+
+    RAW: ClassVar[dict[str, dict]] = {
+        "Thing": {"title": "Thing", "properties": {"name": {"type": "array"}}},
+        "CreativeWork": {"title": "CreativeWork", "allOf": [{"$ref": "Thing.schema.json"}], "properties": {}},
+        "HowTo": {
+            "title": "HowTo",
+            "allOf": [{"$ref": "CreativeWork.schema.json"}],
+            "properties": {"supply": {"type": "array"}},
+        },
+        "Recipe": {"title": "Recipe", "allOf": [{"$ref": "HowTo.schema.json"}], "properties": {}},
+        "QuantitativeValue": {"title": "QuantitativeValue", "properties": {"unitText": {"type": "array"}}},
+        "Measured": {"title": "Measured", "allOf": [{"$ref": "QuantitativeValue.schema.json"}], "properties": {}},
+        "Person": {"title": "Person", "allOf": [{"$ref": "Thing.schema.json"}], "properties": {}},
+    }
+    LINEAGE: ClassVar[dict[str, tuple[str, ...]]] = {
+        name: tuple(ref["$ref"][: -len(".schema.json")] for ref in (schema.get("allOf") or []))
+        for name, schema in RAW.items()
+    }
+
+    def test_every_rule_reaches_at_least_one_class(self):
+        """A selector that names nothing is a statement about a vocabulary
+        this profile is not being applied to."""
+        from oold_llm_bench.corpus.preferences import expand, rules
+        from oold_llm_bench.playground.corpora import schemas_directory
+
+        try:
+            directory = schemas_directory()
+        except Exception:
+            pytest.skip("set OOLD_BENCH_SCHEMAS to the generated schema.org module")
+        loaded = [json.loads(path.read_text(encoding="utf-8")) for path in directory.glob("*.schema.json")]
+        full = {schema["title"]: schema for schema in loaded if schema.get("title")}
+        lineage = {
+            name: tuple(ref.get("$ref", "")[: -len(".schema.json")] for ref in (schema.get("allOf") or []))
+            for name, schema in full.items()
+        }
+        # Through `resolve`'s own reading of what is written inside, because a
+        # rule selecting on that is handed the answer rather than working it
+        # out from the patch it is helping to build.
+        from oold_llm_bench.corpus.preferences import _descendants, load, roots
+
+        inside = _descendants(roots(load()), full, lineage)
+        for rule in rules():
+            assert expand([rule], full, lineage, inside), rule
+
+    def test_a_rule_and_the_files_it_replaces_merge_the_same(self):
+        """The acceptance condition for stating a preference once.
+
+        A rule selecting the same classes as a set of per-class files has to
+        produce the identical patch, or the move from one to the other is a
+        change of meaning dressed as a tidy-up.
+        """
+        from oold_llm_bench.corpus.preferences import expand
+
+        rule = {"select": {"classes": ["HowTo", "Recipe"]}, "patch": {"properties": {"material": None}}}
+        written = {
+            "HowTo": {"properties": {"material": None}},
+            "Recipe": {"properties": {"material": None}},
+        }
+        assert expand([rule], self.RAW, self.LINEAGE) == written
+
+    def test_below_selects_a_subtree(self):
+        from oold_llm_bench.corpus.preferences import expand
+
+        rule = {"select": {"below": "HowTo"}, "patch": {"x-graph-written-inside": True}}
+        assert set(expand([rule], self.RAW, self.LINEAGE)) == {"HowTo", "Recipe"}
+
+    def test_declaring_selects_every_class_holding_the_property(self):
+        """Inherited counts: a refinement is about what a class carries, not
+        about which ancestor wrote it down."""
+        from oold_llm_bench.corpus.preferences import expand
+
+        rule = {"select": {"declaring": "unitText"}, "patch": {"properties": {"unitText": {"x-graph-single": True}}}}
+        assert set(expand([rule], self.RAW, self.LINEAGE)) == {"QuantitativeValue", "Measured"}
+
+    def test_two_selectors_are_an_intersection(self):
+        from oold_llm_bench.corpus.preferences import expand
+
+        rule = {"select": {"below": "CreativeWork", "declaring": "name"}, "patch": {"x-graph-single": True}}
+        assert set(expand([rule], self.RAW, self.LINEAGE)) == {"CreativeWork", "HowTo", "Recipe"}
+
+    def test_a_per_class_file_outranks_a_rule_that_reached_it(self):
+        from oold_llm_bench.corpus.preferences import expand, layer
+
+        ruled = expand(
+            [{"select": {"below": "HowTo"}, "patch": {"properties": {"supply": {"description": "generic"}}}}],
+            self.RAW,
+            self.LINEAGE,
+        )
+        stated = layer(ruled, {"HowTo": {"properties": {"supply": {"description": "specific"}}}})
+        assert stated["HowTo"]["properties"]["supply"]["description"] == "specific"
+        assert stated["Recipe"]["properties"]["supply"]["description"] == "generic"
+
+    def _written(self, tmp_path):
+        """The fixture collection, patched and written back out as one."""
+        from oold_llm_bench.corpus.preferences import SUFFIX, resolve, serialize
+
+        source = tmp_path / "schemas"
+        source.mkdir()
+        write_corpus(source)
+        profile = tmp_path / "profile"
+        profile.mkdir()
+        (profile / "QuantitativeValue.schema.json").write_text(
+            json.dumps({
+                "title": "QuantitativeValue",
+                "x-graph-written-inside": True,
+                "properties": {"value": {"x-graph-single": True}},
+            }),
+            encoding="utf-8",
+        )
+        (profile / "Residence.schema.json").write_text(
+            json.dumps({"title": "Residence", "properties": {"hasMeasurement": None}}),
+            encoding="utf-8",
+        )
+        loaded = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(source.glob(f"*{SUFFIX}"))]
+        raw = {schema.get("title") or "": schema for schema in loaded if schema.get("title")}
+        lineage = {
+            name: tuple(ref.get("$ref", "")[: -len(SUFFIX)] for ref in (schema.get("allOf") or []))
+            for name, schema in raw.items()
+        }
+        out = tmp_path / "written"
+        out.mkdir()
+        for name, schema in serialize(raw, resolve(raw, lineage, (profile,)), lineage).items():
+            (out / f"{name}{SUFFIX}").write_text(json.dumps(schema, indent=2), encoding="utf-8")
+        return source, profile, out
+
+    def test_the_patched_collection_round_trips_as_a_collection(self, tmp_path):
+        """What makes the profile a reference rather than a build step.
+
+        Equal on what a loader resolves and not on the files: a class refining
+        an inherited property ends up declaring it, so the written collection
+        is denormalised against the source on purpose.
+        """
+        source, profile, out = self._written(tmp_path)
+        patched = {cls.name: cls for cls in load_classes(source, patches=(profile,))}
+        # No profile on the second load. That is the claim: the written
+        # collection carries the preference and needs nothing beside it.
+        empty = tmp_path / "none"
+        empty.mkdir(exist_ok=True)
+        again = {cls.name: cls for cls in load_classes(out, patches=(empty,))}
+
+        assert set(patched) == set(again)
+        for name, cls in patched.items():
+            assert {s.name for s in cls.slots} == {s.name for s in again[name].slots}, name
+            assert {link.name for link in cls.links} == {link.name for link in again[name].links}, name
+            assert {item.name for item in cls.nested} == {item.name for item in again[name].nested}, name
+            assert cls.written_inside == again[name].written_inside, name
+            assert {s.name for s in cls.slots if s.single} == {s.name for s in again[name].slots if s.single}, name
+
+    def test_a_suppressed_property_stays_absent_after_the_round_trip(self, tmp_path):
+        """The case that fails if the removal is not written down.
+
+        A merged document has no `null` left to read, and the ancestor still
+        declares the property, so a collection saying nothing about it hands
+        the property back on the next load.
+        """
+        from oold_llm_bench.corpus.preferences import SUPPRESSED
+
+        source, profile, out = self._written(tmp_path)
+        written = json.loads((out / "Residence.schema.json").read_text(encoding="utf-8"))
+        assert written[SUPPRESSED] == ["hasMeasurement"]
+
+        patched = {cls.name: cls for cls in load_classes(source, patches=(profile,))}
+        # No profile on the second load. That is the claim: the written
+        # collection carries the preference and needs nothing beside it.
+        empty = tmp_path / "none"
+        empty.mkdir(exist_ok=True)
+        again = {cls.name: cls for cls in load_classes(out, patches=(empty,))}
+        for loaded in (patched, again):
+            held = loaded["SingleFamilyResidence"]
+            assert "hasMeasurement" not in {item.name for item in held.nested}
+            assert "hasMeasurement" not in {s.name for s in held.slots}
+
+    @pytest.mark.skipif(
+        not (os.environ.get("OOLD_BENCH_SCHEMAS") and Path(os.environ["OOLD_BENCH_SCHEMAS"]).is_dir()),
+        reason="set OOLD_BENCH_SCHEMAS to the generated schema.org module",
+    )
+    def test_the_shipped_profile_round_trips_over_the_whole_collection(self, tmp_path):
+        """The fixture has seven classes and the artifact has 919.
+
+        What this catches that the fixture cannot: a keyword the shipped
+        profile states on a class the fixture does not hold, and a suppression
+        whose ancestor is several levels up.
+        """
+        from oold_llm_bench.corpus.preferences import SUFFIX, resolve, serialize
+        from oold_llm_bench.playground.corpora import schemas_directory
+
+        source = schemas_directory()
+        loaded = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(source.glob(f"*{SUFFIX}"))]
+        raw = {schema.get("title") or "": schema for schema in loaded if schema.get("title")}
+        lineage = {
+            name: tuple(ref.get("$ref", "")[: -len(SUFFIX)] for ref in (schema.get("allOf") or []))
+            for name, schema in raw.items()
+        }
+        out = tmp_path / "written"
+        out.mkdir()
+        for name, schema in serialize(raw, resolve(raw, lineage), lineage).items():
+            (out / f"{name}{SUFFIX}").write_text(json.dumps(schema, indent=2), encoding="utf-8")
+        empty = tmp_path / "none"
+        empty.mkdir()
+
+        patched = {cls.name: cls for cls in load_classes(source)}
+        again = {cls.name: cls for cls in load_classes(out, patches=(empty,))}
+        assert set(patched) == set(again)
+        for name, cls in patched.items():
+            assert {s.name for s in cls.slots} == {s.name for s in again[name].slots}, name
+            assert {link.name for link in cls.links} == {link.name for link in again[name].links}, name
+            assert {item.name for item in cls.nested} == {item.name for item in again[name].nested}, name
+            assert cls.written_inside == again[name].written_inside, name
+            assert {s.name for s in cls.slots if s.single} == {s.name for s in again[name].slots if s.single}, name
+            assert {i.name for i in cls.nested if i.single} == {i.name for i in again[name].nested if i.single}, name
+            assert {link.name for link in cls.links if link.many} == {
+                link.name for link in again[name].links if link.many
+            }, name
+
+    def test_every_refinement_says_why(self):
+        """A published patch that states a preference without its reason is
+        a preference nobody can review."""
+        from oold_llm_bench.corpus.preferences import WRITTEN_INSIDE, load
+
+        for name, entry in load().items():
+            properties = entry.get("properties") or {}
+            # A removal is a null and cannot carry a comment, so the class
+            # says why it does not carry the property.
+            if entry.get(WRITTEN_INSIDE) or any(body is None for body in properties.values()):
+                assert entry.get("$comment"), name
+            for prop, body in properties.items():
+                if body is not None:
+                    assert body.get("$comment"), f"{name}.{prop}"
+
+
+class TestRefiningAnInheritedProperty:
+    """Merge patch is defined over one document, and these put inheritance in
+    an allOf reference rather than in the member being refined. Patching a
+    description onto a subclass produced a member holding a description and
+    nothing else, which carries no range and is not a property at all.
+    """
+
+    RAW: ClassVar[dict] = {
+        "Thing": {"properties": {"name": {"type": "string", "description": "A name."}}},
+        "ListItem": {"properties": {"item": {"type": "string", "x-range": ["Thing"], "description": "An entry."}}},
+        "HowToItem": {"properties": {"requiredQuantity": {"type": "number"}}},
+        "HowToSupply": {"properties": {"estimatedCost": {"type": "number"}}},
+    }
+    PARENTS: ClassVar[dict] = {"ListItem": ("Thing",), "HowToItem": ("ListItem",), "HowToSupply": ("HowToItem",)}
+
+    def _applied(self, patch, parents=None):
+        from oold_llm_bench.corpus.preferences import apply
+
+        return apply(self.RAW, patch, self.PARENTS if parents is None else parents)
+
+    def test_the_ancestors_whole_member_is_kept(self):
+        held = self._applied({"HowToSupply": {"properties": {"item": {"description": "A supply."}}}})
+        item = held["HowToSupply"]["properties"]["item"]
+        assert item["description"] == "A supply."
+        assert item["type"] == "string"
+        assert item["x-range"] == ["Thing"]
+
+    def test_the_ancestor_keeps_its_own_wording(self):
+        held = self._applied({"HowToSupply": {"properties": {"item": {"description": "A supply."}}}})
+        assert held["ListItem"]["properties"]["item"]["description"] == "An entry."
+
+    def test_the_ancestors_member_is_not_mutated(self):
+        """The seed is a copy, because one class refining a property must not
+        change it for every other class below the same ancestor."""
+        self._applied({"HowToSupply": {"properties": {"item": {"description": "A supply."}}}})
+        assert self.RAW["ListItem"]["properties"]["item"]["description"] == "An entry."
+
+    def test_a_property_the_class_already_declares_is_merged_not_seeded(self):
+        held = self._applied({"HowToSupply": {"properties": {"estimatedCost": {"description": "Cost."}}}})
+        cost = held["HowToSupply"]["properties"]["estimatedCost"]
+        assert cost == {"type": "number", "description": "Cost."}
+
+    def test_a_property_no_ancestor_declares_stays_as_given(self):
+        held = self._applied({"HowToSupply": {"properties": {"invented": {"description": "New."}}}})
+        assert held["HowToSupply"]["properties"]["invented"] == {"description": "New."}
+
+    def test_the_nearest_ancestor_wins(self):
+        raw = {
+            "A": {"properties": {"p": {"type": "string", "from": "A"}}},
+            "B": {"properties": {"p": {"type": "string", "from": "B"}}},
+            "C": {"properties": {}},
+        }
+        from oold_llm_bench.corpus.preferences import apply
+
+        held = apply(raw, {"C": {"properties": {"p": {"description": "x"}}}}, {"C": ("B", "A"), "B": (), "A": ()})
+        assert held["C"]["properties"]["p"]["from"] == "B"
+
+    def test_a_chain_that_loops_returns_rather_than_recurses(self):
+        from oold_llm_bench.corpus.preferences import apply
+
+        raw = {"A": {"properties": {}}, "B": {"properties": {}}}
+        held = apply(raw, {"A": {"properties": {"p": {"description": "x"}}}}, {"A": ("B",), "B": ("A",)})
+        assert held["A"]["properties"]["p"] == {"description": "x"}
+
+    def test_a_class_with_no_chain_given_still_patches(self):
+        """Callers that hold no hierarchy keep the behaviour they had."""
+        held = self._applied({"HowToSupply": {"properties": {"estimatedCost": {"description": "Cost."}}}}, parents={})
+        assert held["HowToSupply"]["properties"]["estimatedCost"]["description"] == "Cost."
+
+    def test_the_refining_class_declares_what_it_refined(self):
+        """Downstream reads it as the class's own, which is the point: a
+        catalogue built from it says what this class means by the property,
+        and the ancestor still says what it meant."""
+        held = self._applied({"HowToSupply": {"properties": {"item": {"description": "A supply."}}}})
+        assert "item" in held["HowToSupply"]["properties"]
+        assert held["ListItem"]["properties"]["item"]["description"] == "An entry."
+
+
+class TestThePatchIsACollection:
+    """A patch directory is a schema collection like the source: a file per
+    class, titled with the class, applied on a name match.
+    """
+
+    def _dirs(self, tmp_path, **files):
+        import json
+
+        root = tmp_path / "patch"
+        root.mkdir(exist_ok=True)
+        for name, body in files.items():
+            (root / f"{name}.schema.json").write_text(json.dumps(body), encoding="utf-8")
+        return root
+
+    def test_a_file_is_read_under_its_title(self, tmp_path):
+        from oold_llm_bench.corpus.preferences import load
+
+        root = self._dirs(tmp_path, Odd={"title": "Even", "x-graph-single": True})
+        assert set(load([root])) == {"Even"}
+
+    def test_a_file_without_a_title_is_read_under_its_name(self, tmp_path):
+        from oold_llm_bench.corpus.preferences import load
+
+        root = self._dirs(tmp_path, Thing={"x-graph-written-inside": True})
+        assert set(load([root])) == {"Thing"}
+
+    def test_directories_layer_in_order(self, tmp_path):
+        """A profile built from a shared base and a local override, neither
+        knowing about the other."""
+        from oold_llm_bench.corpus.preferences import load
+
+        base = self._dirs(tmp_path, Thing={"title": "Thing", "description": "base", "x-graph-single": True})
+        over = tmp_path / "over"
+        over.mkdir()
+        (over / "Thing.schema.json").write_text('{"title": "Thing", "description": "local"}', encoding="utf-8")
+        held = load([base, over])
+        assert held["Thing"]["description"] == "local"
+        assert held["Thing"]["x-graph-single"] is True
+
+    def test_a_directory_that_is_not_there_is_skipped(self, tmp_path):
+        from oold_llm_bench.corpus.preferences import load
+
+        assert load([tmp_path / "absent"]) == {}
+
+    def test_a_class_the_source_lacks_is_added(self):
+        from oold_llm_bench.corpus.preferences import apply
+
+        held = apply({"Thing": {"properties": {}}}, {"Marinade": {"title": "Marinade", "type": "object"}}, {})
+        assert set(held) == {"Thing", "Marinade"}
+        assert held["Marinade"]["title"] == "Marinade"
+
+    def test_a_class_is_told_from_a_refinement_by_what_it_declares(self):
+        from oold_llm_bench.corpus.preferences import declares_a_class
+
+        assert declares_a_class({"type": "object"})
+        assert declares_a_class({"allOf": [{"$ref": "Product.schema.json"}]})
+        assert not declares_a_class({"title": "Brand", "properties": {"x": {"x-graph-single": True}}})
+
+    def test_an_added_class_does_not_disturb_the_source(self):
+        from oold_llm_bench.corpus.preferences import apply
+
+        held = apply({"Thing": {"properties": {"name": {"type": "string"}}}}, {"Marinade": {"type": "object"}}, {})
+        assert held["Thing"] == {"properties": {"name": {"type": "string"}}}
+
+
+class TestAPropertyAClassDoesNotCarry:
+    """RFC 7396 removes a member by setting it to null, which is what a
+    profile means by "this class has no such property". Removing it from the
+    class's own map is not enough: inheritance is an allOf reference, so the
+    property arrives again from the ancestor that declares it.
+    """
+
+    def test_the_names_are_read_off_the_patch(self):
+        from oold_llm_bench.corpus.preferences import suppressed
+
+        assert suppressed({"HowToSupply": {"properties": {"name": None, "url": {"x": 1}}}}) == {
+            "HowToSupply": frozenset({"name"})
+        }
+
+    def test_a_patch_removing_nothing_is_not_listed(self):
+        from oold_llm_bench.corpus.preferences import suppressed
+
+        assert suppressed({"Thing": {"properties": {"name": {"description": "x"}}}}) == {}
+
+    def test_layering_keeps_a_removal_rather_than_applying_it(self):
+        """Two patches are not a document: a layer saying a class does not
+        carry a property is stating that, and merging it away would lose the
+        statement before anything read it."""
+        import json
+        import tempfile
+
+        from oold_llm_bench.corpus.preferences import load, suppressed
+
+        with tempfile.TemporaryDirectory() as held:
+            root = Path(held)
+            (root / "a").mkdir()
+            (root / "b").mkdir()
+            (root / "a" / "HowToSupply.schema.json").write_text(
+                json.dumps({"title": "HowToSupply", "properties": {"name": {"description": "a name"}}}),
+                encoding="utf-8",
+            )
+            (root / "b" / "HowToSupply.schema.json").write_text(
+                json.dumps({"title": "HowToSupply", "properties": {"name": None}}), encoding="utf-8"
+            )
+            patch = load([root / "a", root / "b"])
+        assert patch["HowToSupply"]["properties"]["name"] is None
+        assert suppressed(patch) == {"HowToSupply": frozenset({"name"})}
+
+    def test_the_class_loses_the_inherited_property(self):
+        from oold_llm_bench.corpus.schemaorg import _effective
+
+        declared = {"Thing": (Slot(name="name", kind=Kind.TEXT),), "HowToSupply": ()}
+        parents: dict[str, tuple[str, ...]] = {"HowToSupply": ("Thing",), "Thing": ()}
+        kept = _effective("HowToSupply", parents, declared, absent={"HowToSupply": frozenset({"name"})})
+        assert [item.name for item in kept] == []
+
+    def test_a_sibling_keeps_it(self):
+        from oold_llm_bench.corpus.schemaorg import _effective
+
+        declared = {"Thing": (Slot(name="name", kind=Kind.TEXT),), "HowToTool": ()}
+        parents: dict[str, tuple[str, ...]] = {"HowToTool": ("Thing",), "Thing": ()}
+        kept = _effective("HowToTool", parents, declared, absent={"HowToSupply": frozenset({"name"})})
+        assert [item.name for item in kept] == ["name"]
+
+    def test_the_shipped_profile_drops_it_from_a_supply(self):
+        from oold_llm_bench.corpus.schemaorg import load_classes
+        from oold_llm_bench.playground.corpora import MissingSchemas, schemas_directory
+
+        try:
+            classes = {cls.name: cls for cls in load_classes(schemas_directory())}
+        except MissingSchemas as absent:
+            pytest.skip(str(absent))
+        assert "name" not in {slot.name for slot in classes["HowToSupply"].slots}
+        assert "name" in {slot.name for slot in classes["ListItem"].slots}

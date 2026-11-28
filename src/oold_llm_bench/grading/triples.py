@@ -353,3 +353,42 @@ def merge(sets: Iterable[TripleSet]) -> TripleSet:
         provenance=provenance,
         parse_errors=errors,
     )
+
+
+def reify(
+    key: str,
+    class_path: str,
+    fields: dict[str, Any],
+) -> tuple[Reference, list[tuple[str, str, dict[str, Any]]]]:
+    """A nested object as its own instance, with a reference standing in it.
+
+    The reading :mod:`~oold_llm_bench.extract.json_answer` already takes of a
+    produced answer: an object written inside an entity, that is not a
+    quantity, is an entity written in place, so it gets a key and the holder
+    points at it. Ground truth did not take it, and :func:`make_triples` does
+    not flatten, so a supply arrived as one triple whose value was a dict and
+    nothing could be scored about what it was for or how much of it.
+
+    Returns the reference to put in the holder's field and the instances to
+    add to the task, the nested ones first, so a caller can extend its own
+    list without ordering them itself.
+    """
+    held: list[tuple[str, str, dict[str, Any]]] = []
+    flat: dict[str, Any] = {}
+    for name, value in fields.items():
+        items = value if isinstance(value, (list, tuple)) else [value]
+        read = []
+        for index, item in enumerate(items):
+            if isinstance(item, dict) and set(item) == {"key"}:
+                # The shape a Reference takes over JSON, so a task read back
+                # from disk reifies the same as one built in memory.
+                read.append(Reference(key=item["key"]))
+            elif isinstance(item, dict) and "class_path" in item:
+                inner, below = reify(f"{key}-{name}{index or ''}", item["class_path"], item["fields"])
+                held += below
+                read.append(inner)
+            else:
+                read.append(item)
+        flat[name] = read if isinstance(value, (list, tuple)) else read[0]
+    held.append((key, class_path, flat))
+    return Reference(key=key), held

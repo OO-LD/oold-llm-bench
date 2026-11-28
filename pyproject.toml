@@ -39,7 +39,7 @@ dependencies = [
 # result is only placeable if it names the library commit it was measured
 # against. A published run that said ">=1.0.3" would not.
 agent = [
-    "oold[agent] @ git+https://github.com/OO-LD/oold-python.git@f411604714ad9cf5e10821c394536ca60d0f1f59",
+    "oold[agent] @ git+https://github.com/OO-LD/oold-python.git@bb7ece9ebe5e9a3bec8044390f08c8f779f5be8b",
 ]
 # Fetching a schema corpus. Not a core dependency, because rescoring published
 # records needs the grader and nothing else.
@@ -69,6 +69,12 @@ playground = [
     # in transitively through `oold`; declared directly because the import is
     # this package's own.
     "pyyaml>=6.0",
+    # Asking the graph a question means querying it, and a dict of nodes and
+    # edges has no query language. The projection is what gives the session
+    # one, so it belongs to the interface rather than to the benchmark: a run
+    # that scores an arm never builds it. The dev group already carried it for
+    # a script, which is not a declaration an installed playground can rely on.
+    "rdflib>=7.0",
 ]
 
 [project.scripts]

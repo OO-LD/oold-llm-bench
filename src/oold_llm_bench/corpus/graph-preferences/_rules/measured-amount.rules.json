@@ -1,0 +1,42 @@
+[
+  {
+    "$comment": "A measurement's `value` is a number. schema.org declares the range as a union of Boolean, Number, StructuredValue and Text, and says in the same entry that for QuantitativeValue and MonetaryAmount the recommended type is Number. The loose reading of a mixed range prefers the structured branch, so `value` was loaded as an object embedded in the measurement and the only numeric leaf left on offer was `minValue`. A procedure needing four ounces of something was written as a lower bound of four, and a measurement whose magnitude cannot be stated at all fell back to prose: `{\"unitText\": \"bottles\", \"name\": [\"2 bottles\"]}`. PropertyValue is deliberately not here, because schema.org says its value may be any of the four.",
+    "evidence": "measured",
+    "select": {
+      "below": "QuantitativeValue"
+    },
+    "patch": {
+      "properties": {
+        "value": {
+          "description": "The magnitude of this measurement, as a number. The unit it is counted in goes on unitText.",
+          "type": "array",
+          "items": {
+            "anyOf": null,
+            "$comment": null,
+            "$ref": "Number.schema.json"
+          }
+        }
+      }
+    }
+  },
+  {
+    "$comment": "As for QuantitativeValue, and for the sentence in schema.org's own entry that names both: an amount of money is a number, and the currency it is counted in goes on `currency`.",
+    "evidence": "asserted",
+    "select": {
+      "below": "MonetaryAmount"
+    },
+    "patch": {
+      "properties": {
+        "value": {
+          "description": "The amount, as a number. The currency it is counted in goes on currency.",
+          "type": "array",
+          "items": {
+            "anyOf": null,
+            "$comment": null,
+            "$ref": "Number.schema.json"
+          }
+        }
+      }
+    }
+  }
+]

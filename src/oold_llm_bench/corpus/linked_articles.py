@@ -94,7 +94,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from oold_llm_bench.corpus.schemaorg import CATALOGUE_SLOTS, answer_schema, branches_for, render_class
+from oold_llm_bench.corpus.schemaorg import answer_schema, branches_for, render_class
 from oold_llm_bench.corpus.wikidata_schemaorg import (
     NAME,
     TEXT_LICENCE,
@@ -290,11 +290,7 @@ def load_linked_articles(
     for entry in narrowed.values():
         entry[LINK_PROPERTY] = _LINK_SCHEMA
     lineage = {cls.name: [p for p in cls.parents if p in set(offered)] for cls in classes}
-    described = (
-        {cls.name: render_class(cls, Variant.NATIVE, CATALOGUE_SLOTS) for cls in classes}
-        if describe_catalogue
-        else None
-    )
+    described = {cls.name: render_class(cls, Variant.NATIVE) for cls in classes} if describe_catalogue else None
     described_properties = {
         name: body["description"]
         for name, body in (corpus.properties or {}).items()

@@ -9,16 +9,16 @@ from __future__ import annotations
 
 from oold_llm_bench.grading.triples import Dimension
 from oold_llm_bench.grading.vocabulary import PropertyHierarchy, Relation, read_hierarchy
-from oold_llm_bench.steps import fillable_of, mentions_of, score_fillable, score_identify, shortlist_of
+from oold_llm_bench.steps import fillable_of, mentions_of, plan_of, score_fillable, score_identify, shortlist_of
 from oold_llm_bench.tasks.models import CorpusRef, ExpectedInstance, Source, Split, TaskRecord
 
 
-def task(*instances: ExpectedInstance) -> TaskRecord:
+def task(*instances: ExpectedInstance, catalogue: tuple[str, ...] = ("Person", "Organization")) -> TaskRecord:
     return TaskRecord(
         id="t1",
         document="Ada works for Acme.",
         expected=list(instances),
-        catalogue=("Person", "Organization"),
+        catalogue=catalogue,
         corpus=CorpusRef(source=Source.SYNTHETIC, document_id="d1", content_hash="0" * 64),
         split=Split.DEV,
     )
@@ -128,6 +128,102 @@ class TestScoringFillable:
     def test_an_entity_never_answered_for_still_owes_its_slots(self):
         out = score_fillable(self._task(), {})
         assert out[Dimension.FILLABLE].false_negatives == 2
+
+
+class TestAnAnswerKeyedByCandidateClass:
+    """The step answers per class, and the scorer has to read it as one.
+
+    Read as a flat sequence, a per-class answer yields the class names, so
+    a perfect answer reports precision and recall of zero and says nothing
+    about it. Pinned because that is what it did.
+    """
+
+    def _task(self):
+        return task(person(name="Ada", jobTitle="engineer"))
+
+    def test_a_per_class_answer_that_is_right_scores_one(self):
+        out = score_fillable(self._task(), {"p1": {"Person": ("name", "jobTitle")}})
+        assert out[Dimension.FILLABLE].precision == 1.0
+        assert out[Dimension.FILLABLE].recall == 1.0
+
+    def test_two_candidate_classes_are_scored_as_their_union(self):
+        """Which class the step filed a slot under is the class step's question."""
+        out = score_fillable(self._task(), {"p1": {"Person": ("name",), "Organization": ("jobTitle",)}})
+        assert out[Dimension.FILLABLE].precision == 1.0
+        assert out[Dimension.FILLABLE].recall == 1.0
+
+    def test_a_name_stated_under_both_classes_counts_once(self):
+        out = score_fillable(self._task(), {"p1": {"Person": ("name", "jobTitle"), "Thing": ("name",)}})
+        assert out[Dimension.FILLABLE].true_positives == 2
+        assert out[Dimension.FILLABLE].false_positives == 0
+
+    def test_a_per_class_answer_that_is_wrong_still_scores_zero(self):
+        out = score_fillable(self._task(), {"p1": {"Person": ("award",)}})
+        assert out[Dimension.FILLABLE].true_positives == 0
+
+    def test_the_flat_shape_is_still_read(self):
+        """A caller holding the older shape is not silently rescored."""
+        out = score_fillable(self._task(), {"p1": ("name", "jobTitle")})
+        assert out[Dimension.FILLABLE].recall == 1.0
+
+
+class TestACorpusThatReifiesARelation:
+    """An object written inside an entity is offered by its leaves.
+
+    The step is shown `supply.item`, never `supply`, so an expectation read
+    off `fields` alone names a vocabulary the step was never offered and a
+    perfect answer scores nothing against it.
+    """
+
+    def _task(self):
+        return task(
+            ExpectedInstance(key="h1", class_path="HowTo", fields={"name": "Chili", "supply": {"key": "s1"}}),
+            ExpectedInstance(
+                key="s1",
+                class_path="HowToSupply",
+                fields={"item": {"key": "p1"}, "requiredQuantity": {"key": "q1"}},
+                written_inside=True,
+            ),
+            ExpectedInstance(
+                key="q1",
+                class_path="QuantitativeValue",
+                fields={"value": 4, "unitText": "oz"},
+                written_inside=True,
+            ),
+            ExpectedInstance(key="p1", class_path="Product", fields={"name": "chorizo"}),
+            catalogue=("HowTo", "Product"),
+        )
+
+    def test_a_nested_slot_is_expected_as_the_paths_it_is_offered_as(self):
+        got = fillable_of(self._task())
+        assert set(got["h1"]) == {
+            "name",
+            "supply.item",
+            "supply.requiredQuantity.value",
+            "supply.requiredQuantity.unitText",
+        }
+
+    def test_a_written_inside_instance_is_never_asked_about(self):
+        got = fillable_of(self._task())
+        assert set(got) == {"h1", "p1"}
+
+    def test_the_plan_holds_only_the_entities_a_step_answers_for(self):
+        assert {entity.key for entity in plan_of(self._task())} == {"h1", "p1"}
+
+    def test_the_shortlist_leaves_out_what_is_written_inside(self):
+        assert set(shortlist_of(self._task())) == {"h1", "p1"}
+
+    def test_naming_the_paths_scores_one(self):
+        oracle = {key: {"X": names} for key, names in fillable_of(self._task()).items()}
+        out = score_fillable(self._task(), oracle)
+        assert out[Dimension.FILLABLE].precision == 1.0
+        assert out[Dimension.FILLABLE].recall == 1.0
+
+    def test_naming_the_holding_slot_alone_scores_nothing_for_it(self):
+        """`supply` was never offered, so answering it is not a near miss."""
+        out = score_fillable(self._task(), {"h1": {"HowTo": ("name", "supply")}, "p1": {"Product": ("name",)}})
+        assert out[Dimension.FILLABLE].false_positives == 1
+        assert out[Dimension.FILLABLE].false_negatives == 3
 
 
 class TestAVocabularyThatOffersTwoNamesForOneReading:

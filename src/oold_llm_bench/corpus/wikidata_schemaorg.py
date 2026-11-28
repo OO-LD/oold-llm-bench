@@ -79,7 +79,6 @@ from pathlib import Path
 from typing import Any
 
 from oold_llm_bench.corpus.schemaorg import (
-    CATALOGUE_SLOTS,
     Kind,
     SchemaClass,
     Slot,
@@ -677,11 +676,7 @@ def load_entities(
     shape = answer_schema(present, Variant.NATIVE)
     narrowed = branches_for(present, Variant.NATIVE)
     lineage = {cls.name: [p for p in cls.parents if p in set(offered)] for cls in present}
-    described = (
-        {cls.name: render_class(cls, Variant.NATIVE, CATALOGUE_SLOTS) for cls in present}
-        if describe_catalogue
-        else None
-    )
+    described = {cls.name: render_class(cls, Variant.NATIVE) for cls in present} if describe_catalogue else None
     # schema.org's own comment per property, where the corpus carries one.
     # Shown to the step that chooses between property names, which is a
     # vocabulary question that no wording of the question answers.

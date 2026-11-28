@@ -71,5 +71,10 @@ schema that was actually sent and the validation errors beside the graph.
 
 ```bash
 uv sync --extra playground
-OOLD_BENCH_SCHEMAS=./schemas uv run python -m oold_llm_bench.playground
+uv run oold-bench fetch-corpus schemaorg --dest ./schemas-sorg
+OOLD_BENCH_SCHEMAS=./schemas-sorg uv run python -m oold_llm_bench.playground --zen
 ```
+
+The playground reads the schema.org module, not the quantities one fetched
+above. Credentials and the zen defaults are in the README's playground
+quickstart.

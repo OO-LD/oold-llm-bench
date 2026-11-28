@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-__all__ = ["UNION_BLIND_ARM", "UNION_ENFORCED_ARM", "register_union_arms"]
+__all__ = ["UNION_BLIND_ARM", "UNION_ENFORCED_ARM", "UNION_STRICT_ARM", "register_union_arms"]
 
 UNION_ENFORCED_ARM = "catalog-enforced"
 """The union constraint applied and never shown.
@@ -29,6 +29,28 @@ per-class mapping in 7,204, so the JSON is four times the size of the prose
 that says the same thing. Separating the constraint from its presentation is
 what lets the prompt shrink while the grammar stays correct, which is the only
 way to ask whether a tune can pay for what the prompt stops saying.
+"""
+
+
+UNION_STRICT_ARM = "catalog-enforced-strict"
+"""The union constraint, bound as a grammar rather than offered as a schema.
+
+:data:`UNION_ENFORCED_ARM` is registered from `schema-dump-catalog-enforced`,
+whose decode constraint is a hint: the schema goes in the request and nothing
+rejects an answer outside it. Measured consequence, on one pasted recipe: the
+procedure came back carrying `material` and `item`, neither of which is in its
+branch and neither of which was offered to the property step, so a `HowTo` was
+declared to be made of flour and to be an ingredient of itself. 589 recorded
+cells answered outside an enum their arm had pinned.
+
+Additive. Nothing already declared changes name or behaviour, so every grid
+and every recorded cell stays what it was; this is a rung beside them, and a
+figure taken under it says so.
+
+Not free everywhere. Anthropic's constrained decoding cost grows steeply in
+the number of optional properties on one object and `single_shot` is already
+past the ceiling, which is why this is a choice and not the registration of
+:data:`UNION_ENFORCED_ARM` corrected in place.
 """
 
 
@@ -61,6 +83,8 @@ def register_union_arms() -> Any:
 
     if UNION_ENFORCED_ARM not in ARMS:
         ARMS[UNION_ENFORCED_ARM] = replace(ARMS["schema-dump-catalog-enforced"], schema_in_prompt=False)
+    if UNION_STRICT_ARM not in ARMS and "schema-dump-catalog-enforced-strict" in ARMS:
+        ARMS[UNION_STRICT_ARM] = replace(ARMS["schema-dump-catalog-enforced-strict"], schema_in_prompt=False)
     if UNION_BLIND_ARM not in ARMS:
         ARMS[UNION_BLIND_ARM] = replace(
             ARMS["schema-dump-catalog-enforced"], schema_in_prompt=False, catalogue_in_prompt=False

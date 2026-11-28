@@ -1,0 +1,15 @@
+{
+  "title": "HowToTool",
+  "$comment": "A tool entry is not a thing with a name, for the reason HowToSupply gives. A tool entry with no item names nothing the procedure uses.",
+  "properties": {
+    "name": null,
+    "alternateName": null,
+    "item": {
+      "description": "The thing this entry is for. The thing this entry is for: what the procedure uses without consuming it.",
+      "$comment": "Refined on the subclass: ListItem's wording is about entries in a list."
+    }
+  },
+  "required": [
+    "item"
+  ]
+}

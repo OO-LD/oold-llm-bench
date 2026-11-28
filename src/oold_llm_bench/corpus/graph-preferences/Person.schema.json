@@ -1,0 +1,17 @@
+{
+  "title": "Person",
+  "properties": {
+    "height": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "netWorth": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "weight": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    }
+  }
+}

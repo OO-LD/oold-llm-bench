@@ -1,0 +1,19 @@
+{
+  "title": "HowToSupply",
+  "properties": {
+    "estimatedCost": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "name": null,
+    "alternateName": null,
+    "item": {
+      "description": "The thing this entry is for. The thing this supply is for: what the procedure consumes. How much of it is needed goes on requiredQuantity, not here.",
+      "$comment": "Refined on the subclass: ListItem's wording is about entries in a list."
+    }
+  },
+  "$comment": "A supply is not a thing with a name: it is the fact that a procedure needs some amount of something. The name slots are what a step reached for when it had the pairing and would not use the link, writing the ingredient's key into name. A supply with no item is an amount with no word for what it measures.",
+  "required": [
+    "item"
+  ]
+}

@@ -84,11 +84,23 @@ def _as_quantity(value: Any, unit: Any) -> Quantity | None:
 def _scalarise(value: Any) -> Any:
     """Collapse a nested value to something a triple can hold.
 
-    A dict carrying a value and a unit is a quantity. Anything else nested is
-    left alone here and handled by the caller, which knows whether it is
-    looking at a field or at another entity.
+    A dict carrying a value and a unit is a quantity, unless it says what it
+    is. A dict that names a class is an entity: the answer was asked for an
+    object of that class and gave one, and folding it into a string throws
+    away the class, the id it would be reachable by, and every other property
+    it carries.
+
+    Which it was came down to the synonym the answer happened to use. A
+    quantity written ``{"type": "QuantitativeValue", "value": 150,
+    "unitText": "ml"}`` has no key in :data:`UNIT_KEYS`, so it survived as a
+    node; the same quantity written with ``unit`` or ``unitCode`` was folded
+    to the string ``150.0 ml``. Two recipes in one graph came out both ways,
+    and a query over the first could not be written against the second.
+
+    Anything else nested is left alone here and handled by the caller, which
+    knows whether it is looking at a field or at another entity.
     """
-    if isinstance(value, dict):
+    if isinstance(value, dict) and not _first(value, CLASS_KEYS):
         found_value = _first(value, VALUE_KEYS)
         found_unit = _first(value, UNIT_KEYS)
         if found_value and found_unit:
@@ -230,7 +242,7 @@ class _Reader:
             self.classes[key] = named
         return set()
 
-    def field(self, key: str, field: str, value: Any) -> None:
+    def field(self, key: str, field: str, value: Any, index: int = 1) -> None:
         if value is None or value == "":
             # A null field is an absence, not an extracted value. Scoring it
             # as one would let an answer of nothing earn triples.
@@ -238,15 +250,18 @@ class _Reader:
         scalar = _scalarise(value)
         if isinstance(scalar, dict):
             # A nested object that is not a quantity is a separate entity,
-            # and the field that held it is an edge to it.
-            child = self.entity(scalar)
+            # and the field that held it is an edge to it. The key is derived
+            # from where the object sits, because an embedded object carries
+            # no id of its own: it is never pointed at, so it was never given
+            # one to invent.
+            child = self.entity(scalar, suggested=f"{key}-{field}-{index}")
             if child is not None:
                 self.nested.add(child)
                 self.triples.add(make_triple(key, field, Reference(key=child)))
             return
         if isinstance(scalar, list):
-            for item in scalar:
-                self.field(key, field, item)
+            for position, item in enumerate(scalar, start=1):
+                self.field(key, field, item, index=position)
             return
         if scalar is None:
             # A value and a unit that would not parse as a quantity.

@@ -142,6 +142,12 @@ def expected_task(corpus):
 
 @pytest.fixture(scope="module")
 def server():
+    """One server for the module, and where the corpus draw is paid.
+
+    `serve` draws the documents the selector offers before it opens the port,
+    about forty seconds. That is why this fixture is slow and why the pages
+    opened against it are not.
+    """
     from oold_llm_bench.playground.app import serve
 
     port = _free_port()
@@ -150,11 +156,23 @@ def server():
     running.stop()
 
 
+OPEN_MS = 30_000
+"""How long a session is given to build.
+
+A browser's worth of rendering, which is what it is again. A session used to
+draw its own task selector out of the schema collection, about thirty-five
+seconds, and every navigation here failed on Playwright's thirty-second
+default before the page had been asked for anything. The draw happens once in
+the `server` fixture now, so the fixture is the slow part and a page opens in
+about a second.
+"""
+
+
 @pytest.fixture
 def opened(server, page):
     """A loaded page on the provider or the replay client, graph still blank."""
     page.set_viewport_size({"width": 1600, "height": 1000})
-    page.goto(server, wait_until="networkidle")
+    page.goto(server, wait_until="networkidle", timeout=OPEN_MS)
     page.wait_for_selector('[data-testid="run-status"]', timeout=60_000)
     if LIVE:
         page.locator(".pg-client select").select_option(index=1)
@@ -217,7 +235,10 @@ def _paste(page, text: str) -> None:
 
 def _submit_and_settle(page, blank: str | None) -> dict:
     expected = _turns(page) + 1
-    page.get_by_role("button", name="Send").click()
+    # The first Send and not the only one: the question chat beside the
+    # document chat has one of its own, and an inactive tab is still in the
+    # document. The document chat is the first tab, so it is the first button.
+    page.get_by_role("button", name="Send").first.click()
     # Selectors and not a page function: Panel renders each pane into its own
     # shadow root, which `document.querySelector` does not reach and a
     # Playwright selector does.
@@ -256,6 +277,42 @@ def _submit_and_settle(page, blank: str | None) -> dict:
 
     assert previous != blank, "the state names nodes but the canvas is unchanged, so nothing reached the renderer"
     return state
+
+
+ZEN = ".pg-zen input"
+
+HIDDEN_BY_ZEN = (
+    ".pg-orchestration select",
+    ".pg-model select",
+    ".pg-catalogue select",
+    ".pg-client select",
+    ".pg-judge select",
+    ".pg-corpus select",
+    ".pg-task select",
+    ".pg-load button",
+)
+"""One selector per control the demo view puts away.
+
+Named one by one rather than asserted on the column holding them, because the
+column is an implementation of the view and these are what a reader would
+point at.
+"""
+
+
+def _zen(page, on: bool) -> None:
+    """Enter or leave zen mode, and wait for the view to have followed.
+
+    The wait is on a control and not on the checkbox. The click lands in the
+    browser and the hide is decided on the server, so asserting straight after
+    it reads the view the page had before the server answered, which is the
+    same race `_choose` guards against for the condition pane.
+    """
+    box = page.locator(ZEN).first
+    if on:
+        box.check()
+    else:
+        box.uncheck()
+    page.locator(HIDDEN_BY_ZEN[0]).first.wait_for(state="hidden" if on else "visible", timeout=30_000)
 
 
 def _open_tab(page, name: str) -> None:
@@ -436,6 +493,94 @@ class TestACorpusTask:
             # a segmented run whose plan step came back empty never reaches the
             # fill step that records one.
             assert "schema fidelity" in table
+
+
+class TestZenMode:
+    """The demo view in a browser: chat, picture, Clear graph, status line.
+
+    Nothing here asserts a control is gone, because gone is the one thing it
+    must not be. Every read-out of the condition reads the controls as they
+    stand, so a control removed to tidy the view is one the next submission
+    can no longer read; hidden, it still decides what runs, which is what the
+    run below is for.
+
+    Offline throughout. What is being looked at is which elements the page
+    shows, and that is the same answer whoever answered the document.
+    """
+
+    def test_a_session_opens_in_normal_mode(self, opened, page):
+        """The default every other test on this page is written against."""
+        for shown in HIDDEN_BY_ZEN:
+            assert page.locator(shown).first.is_visible(), shown
+        assert page.locator(".bk-tab", has_text="Score").first.is_visible()
+        assert page.locator('[data-testid="condition"]').first.is_visible()
+
+    def test_zen_hides_the_controls_the_tabs_and_the_condition(self, opened, page):
+        _zen(page, True)
+        for hidden in HIDDEN_BY_ZEN:
+            assert not page.locator(hidden).first.is_visible(), hidden
+        assert not page.locator(".bk-tab", has_text="Score").first.is_visible()
+        assert not page.locator('[data-testid="condition"]').first.is_visible()
+
+    def test_zen_keeps_the_chat_the_graph_clear_graph_and_the_status(self, opened, page):
+        _zen(page, True)
+        assert page.locator(INPUT).first.is_visible()
+        assert page.locator(".pg-graph").first.is_visible()
+        assert page.locator(".pg-reset button").first.is_visible()
+        assert page.locator('[data-testid="run-status"]').first.is_visible()
+        # The way back out. A demo that had to reload the page to reach the
+        # controls again would be a view nobody could leave.
+        assert page.locator(ZEN).first.is_visible()
+
+    def test_zen_keeps_the_question_chat_beside_the_document_chat(self, opened, page):
+        """The read-outs go and this stays. What the nine tabs answer is how
+        one answer compares with another; a question put to the graph is
+        about the one on screen, which is what a demonstration is showing."""
+        _zen(page, True)
+        assert page.locator(".pg-ask").first.is_visible()
+        page.locator(".pg-ask .bk-tab", has_text="Ask the graph").first.click()
+        page.wait_for_timeout(POLL_MS)
+        # The second input on the page, the document chat's being the first:
+        # the question chat is the second tab and Panel keeps both in the
+        # document.
+        assert page.locator(INPUT).last.is_visible()
+
+    def test_the_toggle_round_trips(self, opened, page):
+        _zen(page, True)
+        _zen(page, False)
+        for shown in HIDDEN_BY_ZEN:
+            assert page.locator(shown).first.is_visible(), shown
+        assert page.locator('[data-testid="condition"]').first.is_visible()
+
+    def test_the_url_opens_a_session_in_zen_mode(self, server, page):
+        """`pn.serve` builds one Playground per session, so the query string
+        is read where the session is built and not pushed in afterwards."""
+        page.set_viewport_size({"width": 1600, "height": 1000})
+        page.goto(f"{server}/?zen=1", wait_until="networkidle", timeout=OPEN_MS)
+        page.wait_for_selector('[data-testid="run-status"]', timeout=60_000)
+
+        assert not page.locator(HIDDEN_BY_ZEN[0]).first.is_visible()
+        assert page.locator(".pg-graph").first.is_visible()
+        _zen(page, False)
+
+    def test_a_run_started_in_zen_mode_draws_the_graph(self, ready, page):
+        """The controls are hidden and still decide the run.
+
+        The graph state is read attached rather than visible: it is a tab, so
+        in this view it is in the document and off the screen, which is the
+        whole claim being made.
+        """
+        _zen(page, True)
+        page.get_by_role("button", name="Send").first.click()
+        page.wait_for_selector(
+            '[data-testid="graph-state"][data-turns="1"], [data-testid="run-status"][data-status="error"]',
+            state="attached",
+            timeout=300_000,
+        )
+        assert page.locator('[data-testid="run-status"]').get_attribute("data-status") == "done"
+        # `text_content` and not `inner_text`: an element off the screen
+        # renders no text, and the payload is in the node either way.
+        assert json.loads(page.locator('[data-testid="graph-state"] code').text_content())["nodes"]
 
 
 NEW_CORPUS_PREFIX = {

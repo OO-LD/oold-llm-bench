@@ -1,0 +1,18 @@
+{
+  "title": "HowTo",
+  "properties": {
+    "estimatedCost": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "yield": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    },
+    "supply": {
+      "description": "A sub-property of instrument. A supply consumed when performing instructions or a direction. One supply per thing consumed, each naming what it is and how much of it is needed.",
+      "$comment": "Description refined: schema.org's wording invites the amount onto the thing."
+    }
+  },
+  "$comment": "Description refined on supply, and material removed by the planned-process rule in _rules."
+}

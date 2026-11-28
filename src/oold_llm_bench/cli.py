@@ -13,6 +13,7 @@ ones rather than a script somebody kept on their own machine.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -51,6 +52,17 @@ def main(argv: list[str] | None = None) -> int:
     show.add_argument("published", type=Path, help="a *.published.jsonl")
     show.add_argument("--dimensions", default="class,value,unit")
 
+    export = sub.add_parser("export-catalogue", help="write the patched collection back out as an OO-LD catalogue")
+    export.add_argument("--schemas", type=Path, default=None, help="the source collection, default the pinned module")
+    export.add_argument(
+        "--patches",
+        type=Path,
+        nargs="*",
+        default=None,
+        help="profile directories, layered in order; default the shipped one",
+    )
+    export.add_argument("--out", type=Path, required=True, help="a directory to write one schema per class into")
+
     chain = sub.add_parser("chains", help="record one task through one pipeline, as a page")
     chain.add_argument("--model", required=True, help="an id from the model catalogue")
     chain.add_argument("--arm", required=True, help="an arm, or a published condition name")
@@ -68,6 +80,13 @@ def main(argv: list[str] | None = None) -> int:
         help="classes on offer, default the grids' own; lower it for a page a slow model can finish",
     )
     chain.add_argument("--schemas", type=Path, default=None)
+    chain.add_argument("--grid", default=None, help="draw the task from a declared grid, default the quantity corpus")
+    chain.add_argument("--task", type=int, default=0, help="which of the grid's tasks, by position")
+    chain.add_argument(
+        "--full",
+        action="store_true",
+        help="print every message whole; the default cuts each one, which loses what a step was offered",
+    )
     chain.add_argument("--out", type=Path, default=None, help="where to write the page, default stdout")
     chain.add_argument("--env", type=Path, default=None, help="a dotenv file, default one in the working directory")
 
@@ -78,7 +97,56 @@ def main(argv: list[str] | None = None) -> int:
         "run": _run,
         "report": _report,
         "chains": _chains,
+        "export-catalogue": _export,
     }[args.command](args)
+
+
+def _export(args: argparse.Namespace) -> int:
+    """The patched collection, written out as a collection again.
+
+    So a profile is a reference someone can store and point at, rather than a
+    step every consumer has to rerun with the same two inputs. What comes out
+    loads with no patch and resolves to the same classes.
+    """
+    import hashlib
+
+    from oold_llm_bench.corpus import SCHEMAORG, resolve_module
+    from oold_llm_bench.corpus.preferences import SUFFIX, resolve, serialize
+
+    directory = args.schemas or resolve_module(SCHEMAORG)
+    loaded = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(directory.glob(f"*{SUFFIX}"))]
+    raw = {schema.get("title") or "": schema for schema in loaded if schema.get("title")}
+    lineage = {
+        name: tuple(ref.get("$ref", "")[: -len(SUFFIX)] for ref in (schema.get("allOf") or []))
+        for name, schema in raw.items()
+    }
+    patches = tuple(args.patches) if args.patches else None
+    written = serialize(raw, resolve(raw, lineage, patches), lineage)
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    for name in sorted(written):
+        body = json.dumps(written[name], indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+        (args.out / f"{name}{SUFFIX}").write_text(body, encoding="utf-8")
+        digest.update(body.encode("utf-8"))
+    # The same shape `corpus.provenance` pins a source module with, so a
+    # stored catalogue says which profile produced it and not merely that one
+    # did. A catalogue with no provenance is a catalogue nobody can re-derive.
+    (args.out / "provenance.json").write_text(
+        json.dumps(
+            {
+                "source": str(directory),
+                "patches": [str(path) for path in patches] if patches else "shipped",
+                "files": len(written),
+                "digest": digest.hexdigest(),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    print(f"wrote {len(written)} classes to {args.out}")
+    return 0
 
 
 def _grids(_: argparse.Namespace) -> int:
@@ -139,12 +207,19 @@ def _chains(args: argparse.Namespace) -> int:
     One task and not a grid: the page exists so a reader can see what an arm
     sends, and a second task of the same shape adds length without adding an
     answer.
+
+    ``--grid`` draws that task from a declared grid instead of the quantity
+    corpus, because a page is the only way to read what a step was offered and
+    a corpus that cannot be reached here has to be traced by a script nobody
+    keeps. ``--full`` prints the messages whole, which is what reading an
+    offer needs and what the default page deliberately does not do.
     """
     from oold_llm_bench.chains import Recorder, chain_of, render
     from oold_llm_bench.clients import Credentials, build_client
     from oold_llm_bench.config import entry_for, spec_for
     from oold_llm_bench.corpus import QUANTITIES, resolve_module
     from oold_llm_bench.experiments.corpora import quantity_tasks
+    from oold_llm_bench.experiments.grids import GRIDS
     from oold_llm_bench.grading.score import score_task
     from oold_llm_bench.report.axes import LEGACY_ARM_NAMES, label_of
     from oold_llm_bench.runner import Cell, Condition, build_agent, build_request, read_answer
@@ -155,7 +230,16 @@ def _chains(args: argparse.Namespace) -> int:
 
     arm = LEGACY_ARM_NAMES.get(args.arm, args.arm)
     entry = entry_for(args.model)
-    task = quantity_tasks(resolve_module(QUANTITIES, args.schemas), 1, ("Altitude",))[0]
+    if args.grid:
+        if args.grid not in GRIDS:
+            raise SystemExit(f"no grid named {args.grid}; `oold-bench grids` lists them")
+        grid = GRIDS[args.grid]
+        drawn = grid.tasks(grid.per_class, args.schemas)
+        if not drawn:
+            raise SystemExit(f"the {args.grid} grid produced no tasks")
+        task = drawn[args.task % len(drawn)]
+    else:
+        task = quantity_tasks(resolve_module(QUANTITIES, args.schemas), 1, ("Altitude",))[0]
     condition = Condition(
         arm=arm,
         catalogue_size=args.catalogue_size,
@@ -186,7 +270,7 @@ def _chains(args: argparse.Namespace) -> int:
     # Read through the same extractor the runner uses, so the page's score is
     # the one a grid would have recorded for this cell.
     chain.scores = {"primary": score_task(task, read_answer(cell, result)).primary}
-    page = render(chain)
+    page = render(chain, limit=sys.maxsize) if args.full else render(chain)
     if args.out:
         args.out.write_text(page, encoding="utf-8")
         print(f"wrote {args.out}")

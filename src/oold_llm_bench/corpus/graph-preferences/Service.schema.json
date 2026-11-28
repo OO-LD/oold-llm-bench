@@ -1,0 +1,9 @@
+{
+  "title": "Service",
+  "properties": {
+    "aggregateRating": {
+      "x-graph-single": true,
+      "$comment": "One object: a second cannot mean a second measurement of the same subject."
+    }
+  }
+}

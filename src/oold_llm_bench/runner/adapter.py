@@ -265,6 +265,8 @@ def build_agent(cell: Cell, client: ChatClient, *, attempts: int = 1) -> Extract
         attempts=attempts,
         shortlist_k=cell.condition.shortlist_k or 3,
         plan_retry=cell.condition.plan_retry,
+        property_flags=cell.condition.property_flags,
+        constrain_properties=cell.condition.constrain_properties,
     )
 
 

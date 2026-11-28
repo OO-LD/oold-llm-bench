@@ -75,7 +75,17 @@ class TestTheLadder:
             entry_for("gpt-4")
 
     def test_the_ladder_can_be_filtered_by_tier(self):
-        assert {s.model for s in load_ladder(tiers=("frontier",))} == {"claude-sonnet-5"}
+        """What the filter does, not who is currently in the tier.
+
+        Pinned as an exact roster it named one model, and every deployment
+        added since has broken it without anything being wrong: a catalogue
+        grows, and a test that fails on growth reports the calendar."""
+        from oold_llm_bench.config.models import LADDER
+
+        held = {entry.model for entry in load_ladder(tiers=("frontier",))}
+        assert held == {entry.model for entry in LADDER if entry.tier == "frontier"}
+        assert "claude-sonnet-5" in held
+        assert not any(entry.tier == "frontier" for entry in LADDER if entry.model not in held)
 
     def test_the_ladder_can_be_filtered_by_family(self):
         assert all(s.model.startswith("gpt-5") for s in load_ladder(families=("gpt-5",)))

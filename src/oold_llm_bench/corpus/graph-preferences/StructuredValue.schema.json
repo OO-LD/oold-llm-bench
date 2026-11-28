@@ -1,0 +1,5 @@
+{
+  "title": "StructuredValue",
+  "$comment": "Written inside: a reified relation or a measurement has no identity apart from what it qualifies. A QuantitativeValue is not a thing, it is how much of one; a Role is not a person, it is a person in a capacity; a Rating is about the thing rated.",
+  "x-graph-written-inside": true
+}
