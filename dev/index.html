@@ -1008,6 +1008,14 @@ that distinction is load-bearing.</p>
 <h2 id="playground">Playground<a class="headerlink" href="#playground" title="Permanent link">&para;</a></h2>
 <p>One extraction at a time, in a browser, with the score, the per-step cost, the
 schema that was actually sent and the validation errors beside the graph.</p>
+<video controls muted playsinline preload="metadata" width="100%">
+  <source src="assets/playground-zen.mp4" type='video/mp4; codecs="av01.0.05M.08"'>
+  <a href="assets/playground-zen.mp4">Recording of the playground (AV1, MP4)</a>
+</video>
+
+<p>Zen mode at twice real speed: two recipes pasted one after the other grow one
+graph, each supply carrying its ingredient and amount, and the Ask the graph tab
+answers which recipes use flour and how much, by querying the graph in SPARQL.</p>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>sync<span class="w"> </span>--extra<span class="w"> </span>playground
 uv<span class="w"> </span>run<span class="w"> </span>oold-bench<span class="w"> </span>fetch-corpus<span class="w"> </span>schemaorg<span class="w"> </span>--dest<span class="w"> </span>./schemas-sorg
 <span class="nv">OOLD_BENCH_SCHEMAS</span><span class="o">=</span>./schemas-sorg<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>oold_llm_bench.playground<span class="w"> </span>--zen
