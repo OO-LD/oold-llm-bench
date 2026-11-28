@@ -125,8 +125,17 @@ def corpus_digest(directory: Path, pattern: str = "*.json") -> CorpusDigest:
     Sorted by name so a filesystem's ordering never enters the result, and the
     name is hashed beside the bytes so renaming a schema is a change. Read in
     chunks because the schema.org corpus is a few thousand files.
+
+    The order is lower-cased name, then name, and not ``sorted(Path)``. A path
+    compares case-insensitively on Windows and case-sensitively elsewhere, and
+    schema.org's names mix case, so the same 920 files digested to one value
+    on Windows and another on Linux and macOS. The pinned digests were taken
+    on Windows; this key reproduces them on every platform.
     """
-    paths = sorted(p for p in directory.glob(pattern) if p.is_file())
+    paths = sorted(
+        (p for p in directory.glob(pattern) if p.is_file()),
+        key=lambda path: (path.name.lower(), path.name),
+    )
     if not paths:
         raise ValueError(f"{directory} holds no {pattern}, so there is nothing to digest")
     return CorpusDigest(_digest_of(paths), len(paths))

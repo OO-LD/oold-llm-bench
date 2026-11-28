@@ -19,6 +19,25 @@ def _corpus(root, **files):
     return root
 
 
+def test_the_order_ignores_case_so_every_platform_agrees(tmp_path):
+    """`sorted(Path)` is case-insensitive on Windows only.
+
+    schema.org mixes case, `CDCPMDRecord` against `CableOrSatelliteService`,
+    so the same module digested to one value on Windows and another on Linux
+    and macOS, and CI refused the module it had just fetched. The expected
+    value is spelled out here, in the order the pinned digests were taken in.
+    """
+    import hashlib
+
+    files = {"CableOrSatelliteService.json": "b", "CDCPMDRecord.json": "a", "Zebra.json": "c"}
+    _corpus(tmp_path, **files)
+    running = hashlib.sha256()
+    for name in ("CableOrSatelliteService.json", "CDCPMDRecord.json", "Zebra.json"):
+        running.update(name.encode("utf-8"))
+        running.update(files[name].encode("utf-8"))
+    assert corpus_digest(tmp_path) == running.hexdigest()
+
+
 def test_the_same_corpus_digests_the_same(tmp_path):
     a = _corpus(tmp_path / "a", **{}) if False else tmp_path / "a"
     b = tmp_path / "b"
