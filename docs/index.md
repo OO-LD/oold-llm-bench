@@ -69,6 +69,15 @@ that distinction is load-bearing.
 One extraction at a time, in a browser, with the score, the per-step cost, the
 schema that was actually sent and the validation errors beside the graph.
 
+<video controls muted playsinline preload="metadata" width="100%">
+  <source src="assets/playground-zen.mp4" type='video/mp4; codecs="av01.0.05M.08"'>
+  <a href="assets/playground-zen.mp4">Recording of the playground (AV1, MP4)</a>
+</video>
+
+Zen mode at twice real speed: two recipes pasted one after the other grow one
+graph, each supply carrying its ingredient and amount, and the Ask the graph tab
+answers which recipes use flour and how much, by querying the graph in SPARQL.
+
 ```bash
 uv sync --extra playground
 uv run oold-bench fetch-corpus schemaorg --dest ./schemas-sorg
