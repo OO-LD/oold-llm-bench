@@ -243,3 +243,8 @@ benchmark_results.json
 
 # Working notes, not a published document.
 TODO.md
+
+# Schema modules fetched by oold-bench fetch-corpus, pinned by digest
+/schemas/
+/schemas-sorg/
+/.schemas-sorg/

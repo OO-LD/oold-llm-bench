@@ -36,6 +36,11 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # The schema.org module is held outside the repository and pinned by
+      # digest in corpus/provenance.py. The tests that read the real
+      # collection need it; without it they fail with MissingSchemas.
+      OOLD_BENCH_SCHEMAS: ${{ github.workspace }}/.schemas-sorg/schemas
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -44,6 +49,17 @@ jobs:
         uses: ./.github/actions/setup-python-env
         with:
           python-version: ${{ matrix.python-version }}
+
+      - name: Cache the schema.org module
+        uses: actions/cache@v4
+        with:
+          path: .schemas-sorg
+          # Keyed on the file that pins the digest, so a new pin fetches anew.
+          key: schemaorg-${{ hashFiles('src/oold_llm_bench/corpus/provenance.py') }}
+
+      - name: Fetch the schema.org module
+        # Checks the digest against the pin either way, cached or not.
+        run: uv run oold-bench fetch-corpus schemaorg --dest .schemas-sorg
 
       - name: Run tests
         run: uv run python -m pytest tests --cov --cov-config=pyproject.toml --cov-report=xml

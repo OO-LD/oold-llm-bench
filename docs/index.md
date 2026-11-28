@@ -81,7 +81,7 @@ answers which recipes use flour and how much, by querying the graph in SPARQL.
 ```bash
 uv sync --extra playground
 uv run oold-bench fetch-corpus schemaorg --dest ./schemas-sorg
-OOLD_BENCH_SCHEMAS=./schemas-sorg uv run python -m oold_llm_bench.playground --zen
+OOLD_BENCH_SCHEMAS=./schemas-sorg/schemas uv run python -m oold_llm_bench.playground --zen
 ```
 
 The playground reads the schema.org module, not the quantities one fetched

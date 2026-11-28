@@ -40,7 +40,7 @@ Minimal `.env` in the working directory, read at start and never overwriting a
 variable already exported:
 
 ```bash
-OOLD_BENCH_SCHEMAS=./schemas-sorg
+OOLD_BENCH_SCHEMAS=./schemas-sorg/schemas
 # Azure AI Foundry, one key for every hosted family
 OOLD_BENCH_API_KEY=<key>
 # OpenAI-compatible base URL; the client appends /chat/completions
